@@ -1,5 +1,6 @@
 #pragma once
 #include <Arduino.h>
+#include "tft_setup.h"
 static constexpr char APP_NAME[]="SPIDEY OS";
 static constexpr char AP_SSID[]="SPIDEY_BikeOS";
 static constexpr char AP_PASSWORD[]="spideybike01";

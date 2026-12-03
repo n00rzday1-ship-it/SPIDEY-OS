@@ -10,14 +10,11 @@
 #define TFT_BL 21
 #define SPI_FREQUENCY 40000000
 #define SPI_READ_FREQUENCY 16000000
-
-// CYD XPT2046 touch controller (separate VSPI bus)
 #define TOUCH_CS 33
 #define TOUCH_IRQ 36
 #define TOUCH_CLK 25
 #define TOUCH_MOSI 32
 #define TOUCH_MISO 39
-
 #define LOAD_GLCD
 #define LOAD_FONT2
 #define LOAD_FONT4
@@ -25,4 +22,3 @@
 #define LOAD_FONT7
 #define LOAD_FONT8
 #define LOAD_GFXFF
-#define SMOOTH_FONT
