@@ -57,8 +57,8 @@ void drawBrandMark(int cx,int cy,int scale) {
     int x3=cx+(int)(23*scale*cosf(a+0.12f)), y3=cy+(int)(23*scale*sinf(a+0.12f));
     tft.drawLine(x1,y1,x2,y2,C_BLUE); tft.drawLine(x2,y2,x3,y3,C_PINK);
   }
-  tft.drawArc(cx,cy,28*scale,25*scale,210,330,C_RED);
-  tft.drawArc(cx,cy,28*scale,25*scale,30,150,C_CYAN);
+  tft.drawArc(cx,cy,28*scale,25*scale,210,330,C_RED,C_BG,true);
+  tft.drawArc(cx,cy,28*scale,25*scale,30,150,C_CYAN,C_BG,true);
 }
 void header(const char *title) {
   tft.fillRect(0,0,320,29,C_PANEL);
@@ -72,7 +72,7 @@ void header(const char *title) {
 }
 void card(int x,int y,int w,int h,uint16_t accent) {
   tft.fillRoundRect(x,y,w,h,C_PANEL,7);
-  tft.drawRoundRect(x,y,w,h,accent);
+  tft.drawRoundRect(x,y,w,h,6,accent);
   tft.fillRoundRect(x,y,3,h,accent,2);
 }
 void drawHome() {
@@ -197,7 +197,7 @@ void startBleScan() {
   bleCount=(uint8_t)min(results.getCount(),24);
   for(int i=0;i<bleCount;i++){
     const NimBLEAdvertisedDevice *dev=results.getDevice(i); if(!dev)continue;
-    bleList[i].address=dev->getAddress().toString();
+    bleList[i].address=String(dev->getAddress().toString().c_str());
     bleList[i].name=dev->haveName()?String(dev->getName().c_str()):String("");
     bleList[i].rssi=dev->getRSSI();
   }
