@@ -22,6 +22,8 @@ jobs:
           python -m pip install platformio
       - name: Build ILI9341 CYD firmware
         run: python -m platformio run -e cyd_ili9341
+      - name: Build LittleFS companion filesystem
+        run: python -m platformio run -e cyd_ili9341 -t buildfs
       - name: Verify and package firmware for browser flasher
         shell: bash
         run: |
@@ -29,13 +31,14 @@ jobs:
           B=".pio/build/cyd_ili9341"
           F="$HOME/.platformio/packages/framework-arduinoespressif32"
           mkdir -p dist
-          for f in firmware.bin bootloader.bin partitions.bin; do test -s "$B/$f"; done
+          for f in firmware.bin bootloader.bin partitions.bin littlefs.bin; do test -s "$B/$f"; done
           test -s "$F/tools/partitions/boot_app0.bin"
           cp "$B/firmware.bin" dist/firmware.bin
           cp "$B/bootloader.bin" dist/bootloader.bin
           cp "$B/partitions.bin" dist/partitions.bin
+          cp "$B/littlefs.bin" dist/littlefs.bin
           cp "$F/tools/partitions/boot_app0.bin" dist/boot_app0.bin
-          printf '%s\n' 'SPIDEY OS CYD - ILI9341' 'Bootloader @ 0x1000' 'Partitions @ 0x8000' 'boot_app0 @ 0xE000' 'Firmware @ 0x10000' '4MB flash. Confirm your actual LCD controller is ILI9341.' > dist/FLASH-README.txt
+          printf '%s\n' 'SPIDEY OS CYD - ILI9341' 'Bootloader @ 0x1000' 'Partitions @ 0x8000' 'boot_app0 @ 0xE000' 'Firmware @ 0x10000' 'LittleFS @ 0x1E0000' '4MB flash. Confirm your actual LCD controller is ILI9341.' > dist/FLASH-README.txt
           cd dist && zip -9 ../SPIDEY-OS-cyd_ili9341.zip ./*
       - uses: actions/upload-artifact@v4
         with:
