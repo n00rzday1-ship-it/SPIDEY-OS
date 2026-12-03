@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="SPIDEY-OS cyber spider signal emblem">
+<defs>
+ <linearGradient id="a" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#26e6ff"/><stop offset=".52" stop-color="#4d8dff"/><stop offset="1" stop-color="#ff3d9a"/></linearGradient>
+ <filter id="g"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+<path d="M64 8 76 27 98 19 93 42 117 51 98 65 112 87 87 87 82 113 64 96 46 113 41 87 16 87 30 65 11 51 35 42 30 19 52 27Z" fill="#071321" stroke="url(#a)" stroke-width="3" filter="url(#g)"/>
+<g fill="none" stroke="url(#a)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+ <path d="M64 31 64 97M36 46 51 57 44 76 28 84M92 46 77 57 84 76 100 84M31 33 48 46M97 33 80 46M28 96 48 84M100 96 80 84"/>
+ <path d="M44 64Q64 44 84 64Q64 84 44 64Z"/>
+</g><circle cx="64" cy="64" r="8" fill="#ff3d9a" stroke="#fff" stroke-width="2" filter="url(#g)"/>
+</svg>
