@@ -1,15 +1,48 @@
-# SPIDEY OS — ESP32-2432S028 CYD
+# SPIDEY-OS — CYBER RECON EDITION
 
-SPIDEY OS V.01 by Noorzzz. Landscape 320x240. Target build: ILI9341 CYD; confirm actual LCD controller before flashing.
+A colorful passive wireless reconnaissance interface for the ESP32-2432S028 CYD (ILI9341 variant).
 
-## Browser install
-GitHub Actions produces a ZIP with bootloader.bin, partitions.bin, boot_app0.bin and firmware.bin only after the PlatformIO build passes. Offsets: bootloader 0x1000, partitions 0x8000, boot_app0 0xE000, firmware 0x10000. Use a flasher supporting multiple files/offsets.
+## V3 direction
 
-## Current feature limits
-This is a compile/test baseline, not the complete bicycle computer. It currently includes basic TFT screens, touch input, Wi-Fi AP/API, phone GPS POST receiver, basic trip computation, Wi-Fi scan trigger and SD CSV route logging. BLE GATT GPS, offline map tile rendering, hosted companion-page integration, Android background GPS, real satellite metrics and calibrated touch remain unimplemented. Browser geolocation may be blocked by an insecure local HTTP origin. Do not rely on it for safety-critical speed measurement.
+- No GPS, phone GPS bridge, route map, or GPS-related UI.
+- Live Wi-Fi 2.4 GHz access-point discovery: SSID, BSSID, RSSI, channel, and open/secured state.
+- Passive BLE advertisement discovery: advertised local name, address exposed by the advertisement, and RSSI.
+- Signal radar: illustrative placement based on RSSI, not physical distance estimation.
+- Sports mode: stopwatch, lap counter, and 30-second work / 15-second rest interval timer.
+- Colorful responsive companion dashboard served by the CYD.
+- TFT home, radar, Wi-Fi, BLE, sports, and system screens.
+- Original vector SPIDEY spider/RF emblem drawn by the firmware. No splash screen or GPS boot animation.
 
-SSID: SPIDEY_BikeOS. Default password: spideybike01. GPS POST /api/gps JSON fields: lat, lon, speed m/s, accuracy m, altitude, timestamp. Status GET /api/status.
+## Build and flash
 
-Common CYD wiring: TFT 12/13/14/15/2/21; touch 25/32/39/33/36; SD CS5. Verify PCB revision.
+GitHub Actions builds the firmware and LittleFS filesystem. Do not flash until the workflow is green and the artifact is present.
 
-GPL-3.0-or-later.
+| File | Offset |
+|---|---:|
+| bootloader.bin | 0x1000 |
+| partitions.bin | 0x8000 |
+| boot_app0.bin | 0xE000 |
+| firmware.bin | 0x10000 |
+| littlefs.bin | 0x1E0000 |
+
+4 MB flash layout; confirm the actual CYD PCB revision, LCD controller, and flash size before flashing. Use the packaged FLASH-README.txt as the source of truth for the artifact.
+
+## Connect to the device
+
+1. Flash all package files at their listed offsets, including littlefs.bin.
+2. Join Wi-Fi network SPIDEY-OS.
+3. Password: spideyRecon26! (change it in include/config.h before public use).
+4. Open http://192.168.4.1/ in a browser on the connected phone or laptop.
+
+## Radio scope and limitations
+
+- Classic ESP32 Wi-Fi scanning is 2.4 GHz only; it does not discover 5 GHz access points.
+- BLE scanning is passive advertisement discovery. It does not pair, connect, read GATT characteristics, or guarantee discovery of every nearby device.
+- BLE private/random addresses can rotate. Advertised addresses are not reliable personal identifiers.
+- RSSI varies with obstacles, antenna orientation, and transmit power. Radar ring position is a visual signal-strength aid, not a distance meter.
+- The CYD has no external GNSS receiver; GPS and maps have deliberately been removed from this edition.
+- The sports timer is a stopwatch/interval timer, not a speedometer or medical fitness measurement.
+
+## Hardware
+
+Common ESP32-2432S028 wiring is documented in docs/HARDWARE.md. Confirm the exact board revision before flashing.
