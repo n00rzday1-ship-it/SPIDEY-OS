@@ -1,0 +1,84 @@
+name: SPIDEY OS firmware builds
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [cyd_ili9341, cyd_st7789]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PlatformIO
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install platformio
+
+      - name: Build firmware
+        run: python -m platformio run -e ${{ matrix.environment }}
+
+      - name: Prepare browser-flashing package
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD_DIR=".pio/build/${{ matrix.environment }}"
+          FRAMEWORK_DIR="$HOME/.platformio/packages/framework-arduinoespressif32"
+          mkdir -p dist
+          test -s "$BUILD_DIR/firmware.bin"
+          test -s "$BUILD_DIR/bootloader.bin"
+          test -s "$BUILD_DIR/partitions.bin"
+          test -s "$FRAMEWORK_DIR/tools/partitions/boot_app0.bin"
+          cp "$BUILD_DIR/firmware.bin" dist/firmware.bin
+          cp "$BUILD_DIR/bootloader.bin" dist/bootloader.bin
+          cp "$BUILD_DIR/partitions.bin" dist/partitions.bin
+          cp "$FRAMEWORK_DIR/tools/partitions/boot_app0.bin" dist/boot_app0.bin
+          cat > dist/FLASH-README.txt <<'EOF'
+SPIDEY OS V.01 - ESP32-CYD browser flashing package
+
+Use an ESP32 browser flasher that supports manually selecting multiple binary
+files and flash offsets (for example Espressif esptool-js).
+
+Select ESP32. Connect the CYD using its USB data/programming port and select
+the serial port. Flash these files at these exact offsets:
+
+  bootloader.bin  0x1000
+  partitions.bin  0x8000
+  boot_app0.bin   0xE000
+  firmware.bin    0x10000
+
+Use 4 MB flash. Erase flash before the first installation if the flasher offers
+that option. Do not flash firmware.bin alone on a blank device.
+
+This package is compiled for the environment named in the artifact. Use the
+ILI9341 package unless the display controller on your exact CYD revision is
+confirmed to be ST7789. Disconnect power before changing wiring. Do not connect
+the USB-C power input and programming USB simultaneously unless the board
+documentation explicitly permits it.
+
+After flashing, open the serial monitor at 115200 baud for boot diagnostics.
+EOF
+          cd dist
+          zip -9 "../SPIDEY-OS-${{ matrix.environment }}.zip" ./*
+
+      - name: Upload flash package
+        uses: actions/upload-artifact@v4
+        with:
+          name: SPIDEY-OS-${{ matrix.environment }}
+          path: SPIDEY-OS-${{ matrix.environment }}.zip
+          if-no-files-found: error
+          retention-days: 30
