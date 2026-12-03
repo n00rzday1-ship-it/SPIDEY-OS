@@ -1,5 +1,6 @@
 #pragma once
 #define USER_SETUP_INFO "SPIDEY OS CYD"
+#define USE_HSPI_PORT
 #define TFT_MISO 12
 #define TFT_MOSI 13
 #define TFT_SCLK 14
