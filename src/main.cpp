@@ -254,7 +254,7 @@ void setup() {
   touchBus.begin(TOUCH_CLK,TOUCH_MISO,TOUCH_MOSI,TOUCH_CS); touch.begin(touchBus); touch.setRotation(TFT_ROTATION);
   fsReady=LittleFS.begin(false);
   WiFi.mode(WIFI_AP_STA); WiFi.setSleep(false); WiFi.softAP(AP_SSID,AP_PASSWORD);
-  http.on("/",HTTP_GET,rootApi); http.on("/api/status",HTTP_GET,statusApi);
+  http.on("/",HTTP_GET,rootApi); http.serveStatic("/spidey-recon-mark.svg",LittleFS,"/spidey-recon-mark.svg"); http.on("/api/status",HTTP_GET,statusApi);
   http.on("/api/wifi/scan",HTTP_POST,wifiScanApi); http.on("/api/wifi",HTTP_GET,wifiApi);
   http.on("/api/ble/scan",HTTP_POST,bleScanApi); http.on("/api/ble",HTTP_GET,bleApi);
   http.begin();
