@@ -47,21 +47,31 @@ jobs:
           cp "$BUILD_DIR/bootloader.bin" dist/bootloader.bin
           cp "$BUILD_DIR/partitions.bin" dist/partitions.bin
           cp "$FRAMEWORK_DIR/tools/partitions/boot_app0.bin" dist/boot_app0.bin
-          printf '%s\\n' \
-            'SPIDEY OS V.01 - ESP32-CYD browser flashing package' \
-            '' \
-            'Use an ESP32 browser flasher that supports multiple binary files and flash offsets (for example Espressif esptool-js).' \
-            '' \
-            'Flash at these exact offsets:' \
-            'bootloader.bin  0x1000' \
-            'partitions.bin  0x8000' \
-            'boot_app0.bin   0xE000' \
-            'firmware.bin    0x10000' \
-            '' \
-            'Use 4 MB flash. Erase flash before first installation if offered. Do not flash firmware.bin alone on a blank device.' \
-            'This package matches the environment in its artifact name. Confirm the display controller before choosing ILI9341 or ST7789.' \
-            'After flashing, open serial monitor at 115200 baud for boot diagnostics.' \
-            > dist/FLASH-README.txt
+          cat > dist/FLASH-README.txt <<'EOF'
+SPIDEY OS V.01 - ESP32-CYD browser flashing package
+
+Use an ESP32 browser flasher that supports manually selecting multiple binary
+files and flash offsets (for example Espressif esptool-js).
+
+Select ESP32. Connect the CYD using its USB data/programming port and select
+the serial port. Flash these files at these exact offsets:
+
+  bootloader.bin  0x1000
+  partitions.bin  0x8000
+  boot_app0.bin   0xE000
+  firmware.bin    0x10000
+
+Use 4 MB flash. Erase flash before the first installation if the flasher offers
+that option. Do not flash firmware.bin alone on a blank device.
+
+This package is compiled for the environment named in the artifact. Use the
+ILI9341 package unless the display controller on your exact CYD revision is
+confirmed to be ST7789. Disconnect power before changing wiring. Do not connect
+the USB-C power input and programming USB simultaneously unless the board
+documentation explicitly permits it.
+
+After flashing, open the serial monitor at 115200 baud for boot diagnostics.
+EOF
           cd dist
           zip -9 "../SPIDEY-OS-${{ matrix.environment }}.zip" ./*
 
