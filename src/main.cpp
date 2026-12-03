@@ -19,6 +19,27 @@ static const uint16_t BG=0x0000,PANEL=0x0841,RED=0xF986,GREEN=0x07E0,BLUE=0x25BF
 enum Screen{MENU,SPEED,TIMER,MAP,SCANNER,ABOUT}; Screen screen=MENU;
 struct Fix{double lat=0,lon=0,alt=0;float speed=0,accuracy=999;uint32_t received=0;bool valid=false;}gps;
 double tripKm=0,maxKmh=0,avgKmh=0,prevLat=0,prevLon=0;uint32_t tripStart=0,prevFix=0,swStart=0,swElapsed=0;bool swRunning=false,sdReady=false;
+// Draw the user's SPIDEY-OS boot artwork from /spidey.bmp on the CYD microSD card.
+// Expected format: uncompressed 24-bit BMP, 320x240, landscape.
+static uint16_t bmp16(File &f){uint16_t v=f.read();v|=(uint16_t)f.read()<<8;return v;}
+static uint32_t bmp32(File &f){uint32_t v=f.read();v|=(uint32_t)f.read()<<8;v|=(uint32_t)f.read()<<16;v|=(uint32_t)f.read()<<24;return v;}
+bool drawBootBmp(){
+  if(!sdReady)return false;
+  File f=SD.open("/spidey.bmp",FILE_READ);if(!f)return false;
+  if(f.read()!='B'||f.read()!='M'){f.close();return false;}
+  (void)bmp32(f);(void)bmp32(f);uint32_t offset=bmp32(f);uint32_t dib=bmp32(f);
+  if(dib<40){f.close();return false;}
+  int32_t w=(int32_t)bmp32(f),h=(int32_t)bmp32(f);uint16_t planes=bmp16(f),bits=bmp16(f);uint32_t compression=bmp32(f);
+  if(w!=320||h==0||abs(h)!=240||planes!=1||bits!=24||compression!=0){f.close();return false;}
+  f.seek(offset);const uint32_t rowBytes=((uint32_t)w*3+3)&~3;uint8_t raw[960];uint16_t row[320];
+  for(int y=0;y<240;y++){
+    int srcY=h>0?(239-y):y; if(!f.seek(offset+(uint32_t)srcY*rowBytes)){f.close();return false;}
+    if(f.read(raw,rowBytes)!=rowBytes){f.close();return false;}
+    for(int x=0;x<320;x++){uint8_t b=raw[x*3],g=raw[x*3+1],r=raw[x*3+2];row[x]=((r&0xF8)<<8)|((g&0xFC)<<3)|(b>>3);}
+    tft.pushImage(0,y,320,1,row);
+  }
+  f.close();return true;
+}
 double haversine(double a,double b,double c,double d){const double R=6371000.0,rad=0.017453292519943295;double p=(c-a)*rad,q=(d-b)*rad;double x=sin(p/2)*sin(p/2)+cos(a*rad)*cos(c*rad)*sin(q/2)*sin(q/2);return 2*R*atan2(sqrt(x),sqrt(1-x));}
 String hms(uint32_t ms){uint32_t s=ms/1000;char b[16];snprintf(b,sizeof(b),"%02lu:%02lu:%02lu",(unsigned long)(s/3600),(unsigned long)((s/60)%60),(unsigned long)(s%60));return String(b);}
 float speedKmh(){return gps.valid&&millis()-gps.received<GPS_STALE_MS?gps.speed*3.6f:0;}
@@ -35,5 +56,5 @@ void gpsPost(){if(!http.hasArg("plain")){http.send(400,"text/plain","missing JSO
 void statusGet(){JsonDocument d;d["gps"]=gps.valid&&millis()-gps.received<GPS_STALE_MS;d["speed_kmh"]=speedKmh();d["lat"]=gps.lat;d["lon"]=gps.lon;d["accuracy"]=gps.accuracy;d["trip_km"]=tripKm;d["max_kmh"]=maxKmh;String s;serializeJson(d,s);http.send(200,"application/json",s);}
 void scanPost(){WiFi.scanDelete();WiFi.scanNetworks(true,false);http.send(202,"application/json","{\"scan\":\"started\"}");}
 void touchTask(){if(!touch.touched())return;TS_Point p=touch.getPoint();int x=constrain(map(p.x,TOUCH_X_MIN,TOUCH_X_MAX,0,319),0,319),y=constrain(map(p.y,TOUCH_Y_MIN,TOUCH_Y_MAX,0,239),0,239);if(screen==MENU){if(y>=56&&y<86)screen=SPEED;else if(y<120&&y>=90)screen=TIMER;else if(y<154&&y>=124)screen=MAP;else if(y<190&&y>=158)screen=SCANNER;else if(y>=192)screen=ABOUT;}else if(screen==TIMER&&y>165){if(x<108&&!swRunning){swStart=millis();swRunning=true;}else if(x<212&&swRunning){swElapsed+=millis()-swStart;swRunning=false;}else if(x>=212){swElapsed=0;swRunning=false;}}else if(screen==SCANNER&&y>150&&x<160)scanPost();else screen=MENU;render();delay(180);}
-void setup(){Serial.begin(115200);pinMode(21,OUTPUT);digitalWrite(21,HIGH);tft.init();tft.setRotation(TFT_ROTATION);tft.fillScreen(BG);tft.setTextColor(WHITE,BG);tft.drawCentreString("SPIDEY",160,60,4);tft.setTextColor(RED,BG);tft.drawCentreString("V.01 // SYSTEM BOOT",160,105,2);tft.drawRect(35,160,250,8,GREY);for(int i=0;i<240;i+=8){tft.fillRect(40,162,i,4,RED);delay(12);}touchBus.begin(TOUCH_CLK,TOUCH_MISO,TOUCH_MOSI,TOUCH_CS);touch.begin(touchBus);touch.setRotation(TFT_ROTATION);sdReady=SD.begin(SD_CS);if(sdReady&&!SD.exists("/tracks.csv")){File f=SD.open("/tracks.csv",FILE_WRITE);if(f){f.println("ms,lat,lon,speed_kmh,accuracy_m");f.close();}}tripStart=millis();WiFi.mode(WIFI_AP_STA);WiFi.softAP(AP_SSID,AP_PASSWORD);http.on("/",HTTP_GET,[]{http.send(200,"text/html","<h1>SPIDEY OS</h1><p>Open the phone companion page in data/index.html after uploading LittleFS.</p>");});http.on("/api/gps",HTTP_POST,gpsPost);http.on("/api/status",HTTP_GET,statusGet);http.on("/api/scan",HTTP_POST,scanPost);http.begin();NimBLEDevice::init("SPIDEY_BikeOS");render();}
+void setup(){Serial.begin(115200);pinMode(21,OUTPUT);digitalWrite(21,HIGH);tft.init();tft.setRotation(TFT_ROTATION);tft.fillScreen(BG);sdReady=SD.begin(SD_CS);if(!drawBootBmp()){tft.setTextColor(WHITE,BG);tft.drawCentreString("SPIDEY OS",160,60,4);tft.setTextColor(RED,BG);tft.drawCentreString("V.01 // SYSTEM BOOT",160,105,2);tft.drawRect(35,160,250,8,GREY);for(int i=0;i<240;i+=8){tft.fillRect(40,162,i,4,RED);delay(12);}}touchBus.begin(TOUCH_CLK,TOUCH_MISO,TOUCH_MOSI,TOUCH_CS);touch.begin(touchBus);touch.setRotation(TFT_ROTATION);if(sdReady&&!SD.exists("/tracks.csv")){File f=SD.open("/tracks.csv",FILE_WRITE);if(f){f.println("ms,lat,lon,speed_kmh,accuracy_m");f.close();}}tripStart=millis();WiFi.mode(WIFI_AP_STA);WiFi.softAP(AP_SSID,AP_PASSWORD);http.on("/",HTTP_GET,[]{http.send(200,"text/html","<h1>SPIDEY OS</h1><p>Open the phone companion page in data/index.html after uploading LittleFS.</p>");});http.on("/api/gps",HTTP_POST,gpsPost);http.on("/api/status",HTTP_GET,statusGet);http.on("/api/scan",HTTP_POST,scanPost);http.begin();NimBLEDevice::init("SPIDEY_BikeOS");render();}
 void loop(){http.handleClient();int n=WiFi.scanComplete();if(n>=0){for(int i=0;i<n;i++)Serial.printf("AP %s %s %ld dBm\n",WiFi.SSID(i).c_str(),WiFi.BSSIDstr(i).c_str(),WiFi.RSSI(i));WiFi.scanDelete();}touchTask();if(screen==SPEED&&millis()%250<15)speedScreen();if(screen==TIMER&&millis()%100<15)timerScreen();if(gps.valid&&millis()-gps.received>GPS_STALE_MS)gps.speed=0;delay(5);}
