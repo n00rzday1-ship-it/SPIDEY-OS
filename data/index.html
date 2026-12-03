@@ -1,1 +1,43 @@
-<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SPIDEY Companion</title><style>body{background:#050507;color:#eee;font:16px monospace;margin:0;padding:24px}h1{color:#ff2233;letter-spacing:4px}.card{background:#101016;border:1px solid #292933;border-left:3px solid #ff2233;padding:16px;margin:12px 0;border-radius:8px}button{background:#ff2233;color:white;border:0;padding:14px 18px;font-weight:bold;border-radius:5px}small{color:#00ff88}</style><h1>SPIDEY OS</h1><p>PHONE GPS LINK · V.01</p><div class="card">Bridge status: <b id="status">DISCONNECTED</b><p id="readout">Waiting for GPS permission</p><button id="start">START PHONE GPS</button> <button id="stop">STOP</button></div><div class="card">ESP32 endpoint: <code>192.168.4.1</code><p><small>Keep this page open while riding. For background GPS use the native Android companion.</small></p></div><script>let watch=null;const status=document.querySelector('#status'),out=document.querySelector('#readout');async function send(p){try{let r=await fetch('/api/gps',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(p)});status.textContent=r.ok?'GPS LINK ACTIVE':'SEND ERROR'}catch(e){status.textContent='ESP32 NOT REACHABLE'}}document.querySelector('#start').onclick=()=>{if(!navigator.geolocation){status.textContent='GEOLOCATION UNAVAILABLE';return}watch=navigator.geolocation.watchPosition(p=>{let c=p.coords;let d={lat:c.latitude,lon:c.longitude,speed:c.speed??-1,accuracy:c.accuracy,altitude:c.altitude,timestamp:p.timestamp};out.textContent=d.lat.toFixed(6)+', '+d.lon.toFixed(6)+' · '+(d.speed==null?'--':(d.speed*3.6).toFixed(1)+' km/h');send(d)},e=>status.textContent='GPS ERROR '+e.message,{enableHighAccuracy:true,maximumAge:500,timeout:10000})};document.querySelector('#stop').onclick=()=>{if(watch!==null)navigator.geolocation.clearWatch(watch);watch=null;status.textContent='STOPPED'};</script></html>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SPIDEY OS · Companion</title>
+<style>
+:root{color-scheme:dark;--red:#ff536b;--green:#38e6a1;--blue:#49b9ff;--panel:#111d31;--muted:#8da2bf}
+*{box-sizing:border-box}body{margin:0;background:#07101f;color:#eaf2ff;font:15px system-ui, sans-serif}
+header{padding:20px 18px 14px;background:#0a1729;border-bottom:2px solid var(--red);display:flex;align-items:center;justify-content:space-between}
+h1{font:700 22px monospace;letter-spacing:3px;color:#ff7081;margin:0}header small{color:var(--green);font:12px monospace}
+main{max-width:760px;margin:auto;padding:16px;display:grid;gap:14px}.card{background:var(--panel);border:1px solid #233650;border-radius:12px;padding:16px}
+h2{font:600 13px monospace;letter-spacing:1.5px;color:var(--blue);margin:0 0 14px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.metric{background:#091526;border-radius:8px;padding:12px}.metric b{display:block;font:600 20px monospace;margin-top:5px}.muted{color:var(--muted);font-size:12px}
+button{border:0;border-radius:8px;padding:12px 15px;background:var(--red);color:#fff;font-weight:700;cursor:pointer;margin:4px 4px 4px 0}button.secondary{background:#263d5a}button:disabled{opacity:.5}
+#map{height:250px;border-radius:8px;background:#091526;overflow:hidden}#networks{display:grid;gap:7px}.network{display:flex;justify-content:space-between;gap:12px;padding:9px;background:#091526;border-radius:7px;font:12px monospace}
+.status{font:12px monospace;color:var(--green)}footer{text-align:center;color:var(--muted);font-size:11px;padding:10px}
+</style>
+</head>
+<body>
+<header><div><h1>SPIDEY OS</h1><small>FIELD COMPANION · V2</small></div><div class="status" id="link">ESP32 LINK: CHECKING</div></header>
+<main>
+<section class="card"><h2>PHONE GPS BRIDGE</h2>
+<div class="grid"><div class="metric"><span class="muted">GPS FIX</span><b id="fix">WAITING</b></div><div class="metric"><span class="muted">SPEED</span><b id="speed">--.- km/h</b></div><div class="metric"><span class="muted">ACCURACY</span><b id="accuracy">-- m</b></div><div class="metric"><span class="muted">COORDINATES</span><b id="coords" style="font-size:13px">--</b></div></div>
+<p><button id="start">START PHONE GPS</button><button id="stop" class="secondary">STOP GPS</button></p><p class="muted" id="gpsmsg">Allow location access. Keep this page open while tracking.</p></section>
+<section class="card"><h2>ROUTE VIEW</h2><div id="map"></div><p class="muted">Route points are drawn from phone GPS fixes received by this page. Map tiles require internet access.</p></section>
+<section class="card"><h2>ESP32 STATUS</h2><div class="grid"><div class="metric"><span class="muted">TRIP</span><b id="trip">0.00 km</b></div><div class="metric"><span class="muted">MAX SPEED</span><b id="max">0.0 km/h</b></div></div></section>
+<section class="card"><h2>PASSIVE WI-FI SCAN</h2><button id="scan">SCAN ACCESS POINTS</button><span class="muted" id="scanstate">Idle</span><div id="networks"></div><p class="muted">Displays nearby beacon metadata only. No connection attempts or disruption.</p></section>
+</main><footer>SPIDEY OS · ESP32 CYD · Local network companion</footer>
+<script>
+let watch=null,lastFix=null,route=[];
+const $=id=>document.getElementById(id);
+async function api(path,opts={}){const r=await fetch(path,opts);if(!r.ok)throw Error('HTTP '+r.status);return r.json()}
+function addPoint(lat,lon){route.push([lat,lon]);if(route.length>1000)route.shift();drawMap()}
+function drawMap(){const el=$('map');if(!route.length){el.textContent='Waiting for GPS route points…';return}const minLat=Math.min(...route.map(p=>p[0])),maxLat=Math.max(...route.map(p=>p[0])),minLon=Math.min(...route.map(p=>p[1])),maxLon=Math.max(...route.map(p=>p[1]));const w=el.clientWidth||600,h=250,pad=22,dx=maxLon-minLon||0.0001,dy=maxLat-minLat||0.0001;const pts=route.map(p=>[(pad+(p[1]-minLon)/dx*(w-2*pad)).toFixed(1),(h-pad-(p[0]-minLat)/dy*(h-2*pad)).toFixed(1)]);el.innerHTML='<svg width="100%" height="250" viewBox="0 0 '+w+' '+h+'"><rect width="100%" height="100%" fill="#091526"/><polyline fill="none" stroke="#ff536b" stroke-width="3" points="'+pts.map(p=>p.join(',')).join(' ')+'"/><circle cx="'+pts.at(-1)[0]+'" cy="'+pts.at(-1)[1]+'" r="6" fill="#38e6a1"/></svg>'}
+async function sendFix(pos){const c=pos.coords,d={lat:c.latitude,lon:c.longitude,speed:c.speed??-1,accuracy:c.accuracy,altitude:c.altitude,timestamp:pos.timestamp};$('fix').textContent='LOCKED';$('speed').textContent=c.speed==null?'--.- km/h':(c.speed*3.6).toFixed(1)+' km/h';$('accuracy').textContent=c.accuracy.toFixed(1)+' m';$('coords').textContent=c.latitude.toFixed(5)+', '+c.longitude.toFixed(5);$('gpsmsg').textContent='GPS fix received from phone';addPoint(c.latitude,c.longitude);lastFix=d;try{await api('/api/gps',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});$('link').textContent='ESP32 LINK: ACTIVE'}catch(e){$('link').textContent='ESP32 LINK: SEND FAILED'}}
+$('start').onclick=()=>{if(!navigator.geolocation){$('gpsmsg').textContent='Geolocation is unavailable in this browser';return}if(watch!==null)return;watch=navigator.geolocation.watchPosition(sendFix,e=>{$('gpsmsg').textContent='GPS error: '+e.message;$('fix').textContent='NO FIX'},{enableHighAccuracy:true,maximumAge:500,timeout:15000});$('gpsmsg').textContent='Requesting phone location permission…'};
+$('stop').onclick=()=>{if(watch!==null)navigator.geolocation.clearWatch(watch);watch=null;$('gpsmsg').textContent='GPS tracking stopped'};
+$('scan').onclick=async()=>{try{await api('/api/scan',{method:'POST'});$('scanstate').textContent='Scanning…';setTimeout(loadWifi,2500)}catch(e){$('scanstate').textContent='Scan request failed'}};
+async function loadWifi(){try{const d=await api('/api/wifi');$('scanstate').textContent=d.scanning?'Scanning…':d.networks.length+' access points';$('networks').innerHTML=d.networks.map(n=>'<div class="network"><span>'+escapeHtml(n.ssid||'(hidden)')+' · CH '+n.channel+(n.secure?' · SEC':' · OPEN')+'</span><b>'+n.rssi+' dBm</b></div>').join('');if(d.scanning)setTimeout(loadWifi,1500)}catch(e){$('scanstate').textContent='Unavailable'}}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+async function poll(){try{const d=await api('/api/status');$('trip').textContent=(d.trip_km||0).toFixed(2)+' km';$('max').textContent=(d.max_kmh||0).toFixed(1)+' km/h';if($('link').textContent.includes('CHECKING'))$('link').textContent='ESP32 LINK: ONLINE'}catch(e){$('link').textContent='ESP32 LINK: OFFLINE'}}
+drawMap();poll();setInterval(poll,2000);
+</script></body></html>
