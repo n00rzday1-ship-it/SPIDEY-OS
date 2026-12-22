@@ -90,7 +90,7 @@ public final class MainActivity extends Activity {
         }
     };
     private boolean permittedPath(String path,String method){
-        if("GET".equals(method))return path.matches("/api/(status|route|scan|survey|tracks\\.csv)");
+        if("GET".equals(method))return path.matches("/api/(status|route|scan|survey|lab|tracks\\.csv)");
         if("POST".equals(method))return path.matches("/api/(control|scan\\?kind=(wifi|ble))");
         return false;
     }

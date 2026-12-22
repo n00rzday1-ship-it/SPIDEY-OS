@@ -13,6 +13,7 @@
 #include "config.h"
 #include "touch_soft.h"
 #include "ride.h"
+#include "lab.h"
 #include "survey.h"
 #include "companion_html.h"
 
@@ -34,10 +35,43 @@ const uint16_t GOOD=rgb(61,220,153),WARN=rgb(255,186,72);
 uint8_t themeIndex=0;
 const Theme& th(){return themes[themeIndex];}
 bool miles=false,animations=true,sdReady=false,fsReady=false,apReady=false,bleReady=false,spriteReady=false,preferencesReady=false;
-enum Screen{HOME,SPEED,TIMER,MAP,SCANNER,SETTINGS,ABOUT,CONFIRM,RADIO_DETAIL,SURVEY_CONFIRM};
+enum Screen{HOME,SPEED,TIMER,MAP,SCANNER,SETTINGS,ABOUT,CONFIRM,RADIO_DETAIL,SURVEY_CONFIRM,LAB,LAB_ENABLE,LAB_SCENARIO};
 Screen screen=HOME;
 bool dirty=true,pressed=false,rebootPending=false,confirmReset=false;
 uint32_t rebootAt=0,lastRender=0;
+// Session-only mode: never enabled automatically on boot.
+bool labEnabled=false,labRan=false,labChecks[LAB_TEST_COUNT]={};
+uint8_t labScenario=0;
+uint32_t labTestAt=0;
+const char* const labNames[]={"Body size bounds","Malformed JSON","Coordinate bounds","Stale GPS fix","Replay guard","Action allow-list"};
+const char* const labScenarioNames[]={"Rogue AP alert","Link interruption","BLE advert spike"};
+const char* const labScenarioEvents[][3]={
+ {"Training AP: WPA2","Same name: open mode","Unexpected security change"},
+ {"Synthetic: link healthy","Synthetic: repeated dropouts","Cause cannot be proven"},
+ {"Synthetic: 2 adverts","Synthetic: 50 adverts","Unusual observation rate"}};
+const char* const labScenarioAdvice[]={"Verify the trusted AP identity.","Check logs; do not infer an attack.","Review only authorized inventory."};
+void setLabMode(bool enabled){
+ labEnabled=enabled;labRan=false;labScenario=0;labTestAt=0;memset(labChecks,0,sizeof labChecks);
+ if(!enabled&&(screen==LAB||screen==LAB_SCENARIO||screen==LAB_ENABLE))screen=SETTINGS;
+ dirty=true;
+}
+bool parseObject(const String& body,JsonDocument& doc,size_t maxSize){
+ return boundedBody(body.length(),maxSize)&&!deserializeJson(doc,body)&&doc.is<JsonObject>();
+}
+void runLabChecks(){
+ if(!labEnabled)return;
+ JsonDocument good,bad,array;
+ labChecks[0]=labBodyBounds();
+ labChecks[1]=parseObject("{\"ok\":true}",good,1024)&&!parseObject("{broken",bad,1024)&&!parseObject("[]",array,1024);
+ labChecks[2]=labPositionBounds();
+ labChecks[3]=labStaleFix();
+ labChecks[4]=labReplay();
+ labChecks[5]=labActionList();
+ labRan=true;labTestAt=millis();dirty=true;
+}
+unsigned labPassCount(){unsigned n=0;for(bool pass:labChecks)if(pass)n++;return n;}
+bool defaultApPassword(){return strcmp(AP_PASSWORD,"spideybike01")==0;}
+
 
 struct Fix{double lat=0,lon=0,alt=0;float speed=0,rawSpeed=0,accuracy=999,speedAccuracy=-1;uint32_t received=0;bool valid=false,speedValid=false,reportedSpeed=false;}gps;
 struct TrackPoint{double lat,lon;};
@@ -124,7 +158,7 @@ bool acceptFix(JsonDocument& d){
  if(!d["lat"].is<double>()||!d["lon"].is<double>()||!d["accuracy"].is<double>())return false;
  double lat=d["lat"].as<double>(),lon=d["lon"].as<double>(),acc=d["accuracy"].as<double>();
  uint32_t age=d["age_ms"]|0U;
- if(!validPosition(lat,lon,acc,GPS_MAX_ACCURACY_M)||age>8000)return false;
+ if(!validFixInput(lat,lon,acc,age,GPS_MAX_ACCURACY_M))return false;
  uint32_t now=millis(),sample=now-age;
  String session=d["session"]|"";
  uint64_t stamp=d["fix_elapsed_ms"]|uint64_t(0);
@@ -265,7 +299,7 @@ template<class D> void header(D&d,const char* name){
  d.drawFastHLine(0,26,320,th().line);
 }
 template<class D> void footer(D&d,const char* right=""){d.fillRect(0,215,320,25,th().panel);d.drawFastHLine(0,215,320,th().line);
- label(d,screen==HOME?"SPIDEY / V2.2":"< HOME",9,223,1,th().text);label(d,trimText(right,29),128,223,1);}
+ label(d,screen==HOME?"SPIDEY / V2.3":"< HOME",9,223,1,th().text);label(d,trimText(right,29),128,223,1);}
 template<class D> void gauge(D&d,int cx,int cy,int radius,float value){
  float maxVal=miles?40:60;int active=constrain((int)(value/maxVal*40),0,40);
  for(int i=0;i<41;i++){
@@ -289,6 +323,7 @@ template<class D> void home(D&d){
  const char* marks[]={"SPD","TMR","GPS","RF","CFG","SYS"};
  for(int i=0;i<6;i++){int x=8+(i%2)*156,y=48+(i/2)*54;card(d,x,y,148,48);d.fillRoundRect(x+7,y+7,30,34,5,th().bg);center(d,marks[i],x+22,y+19,1,th().accent);label(d,names[i],x+44,y+6,2,th().text);label(d,trimText(values[i],17),x+44,y+29,1);}
  footer(d,phoneOnline()?"PHONE ONLINE":WiFi.softAPgetStationNum()?"WIFI / START APP":apReady?"AWAITING PHONE":"AP OFFLINE");
+ if(labEnabled){d.fillRoundRect(246,218,68,19,5,th().accent);center(d,"LAB >",280,224,1,th().bg);}
 }
 template<class D> void speedScreen(D&d){
  header(d,"SPEEDOMETER");card(d,8,35,190,173);gauge(d,103,112,65,units(speedKmh()));
@@ -368,12 +403,40 @@ template<class D> void settings(D&d){
  for(int i=0;i<4;i++){int x=8+i*78;card(d,x,50,72,42);d.fillCircle(x+36,63,7,themes[i].accent);center(d,themes[i].name,x+36,77,1,themeIndex==i?th().accent:th().text);if(themeIndex==i)d.drawRoundRect(x,50,72,42,8,th().accent);}
  button(d,miles?"Units: MPH":"Units: KM/H",8,99,148,34);button(d,animations?"Motion: ON":"Motion: OFF",164,99,148,34);
  button(d,"RESET TRIP",8,142,148,34);button(d,"REBOOT",164,142,148,34);
- label(d,phoneOnline()?(internetKnown?(phoneInternet?"PHONE INTERNET ONLINE":"PHONE INTERNET OFFLINE"):"PHONE INTERNET UNKNOWN"):"PHONE LINK OFFLINE",9,183,1,phoneOnline()?GOOD:WARN);label(d,"192.168.4.1  /  320 x 240",9,198,1);
+ button(d,labEnabled?"LAB: ON":"LAB: OFF",8,183,148,27,labEnabled);
+ label(d,phoneOnline()?(internetKnown?(phoneInternet?"INTERNET ONLINE":"INTERNET OFFLINE"):"INTERNET UNKNOWN"):"PHONE LINK OFF",166,187,1,phoneOnline()?GOOD:WARN);label(d,"192.168.4.1",166,200,1);
  footer(d,"");
+}
+template<class D> void labEnableScreen(D&d){
+ header(d,"SECURITY LAB");center(d,"Enable lab mode?",160,47,4);
+ center(d,"Local device checks and offline exercises",160,91,1,th().muted);
+ center(d,"No disruptive radio traffic is transmitted.",160,113,1,WARN);
+ center(d,"Mode resets when the ESP32 restarts.",160,132,1,th().muted);
+ button(d,"CANCEL",10,161,148,36);button(d,"ENABLE",162,161,148,36,true);footer(d,"");
+}
+template<class D> void labScreen(D&d){
+ header(d,"SECURITY LAB");
+ if(!labEnabled){center(d,"Enable in Settings",160,108,2,WARN);footer(d,"");return;}
+ button(d,"SELF TEST",8,34,148,33,true);button(d,"EXERCISES",164,34,148,33);
+ for(unsigned i=0;i<LAB_TEST_COUNT;i++){int y=75+i*16;
+   label(d,labNames[i],10,y,1,th().text);label(d,labRan?(labChecks[i]?"PASS":"FAIL"):"--",258,y,1,labRan?(labChecks[i]?GOOD:WARN):th().muted);
+ }
+ label(d,defaultApPassword()?"Default Wi-Fi key: change it":"Custom Wi-Fi key configured",10,176,1,defaultApPassword()?WARN:GOOD);
+ label(d,"HTTP API: AP trust only",10,192,1,WARN);
+ footer(d,labRan?("LOCAL CHECKS "+String(labPassCount())+"/"+LAB_TEST_COUNT).c_str():"TAP SELF TEST");
+}
+template<class D> void labScenarioScreen(D&d){
+ header(d,"LAB EXERCISES");
+ label(d,"SIMULATION ONLY",12,39,1,WARN);center(d,labScenarioNames[labScenario],160,57,2,th().text);
+ card(d,8,83,304,87);
+ for(int i=0;i<3;i++)label(d,labScenarioEvents[labScenario][i],17,91+i*23,1,th().text);
+ label(d,labScenarioAdvice[labScenario],10,179,1,th().accent);
+ button(d,"PREV",8,194,148,19);button(d,"NEXT",164,194,148,19);
+ d.fillRect(0,215,320,25,th().panel);label(d,"< LAB",9,223,1,th().text);label(d,"SYNTHETIC EVENTS",155,223,1);
 }
 template<class D> void about(D&d){
  header(d,"ABOUT");emblem(d,160,72,29,th().accent);center(d,"SPIDEY OS",160,106,4);
- center(d,"V2.2 / CYD EDITION",160,139,2,th().accent);
+ center(d,"V2.3 / CYD EDITION",160,139,2,th().accent);
  center(d,"Created by Noorzzz / Hiddie",160,166,2);
  center(d,"ESP32  |  ILI9341  |  320 x 240",160,189,1,th().muted);footer(d,"");
 }
@@ -383,7 +446,7 @@ template<class D> void confirm(D&d){
  button(d,"CANCEL",12,155,143,42);button(d,confirmReset?"RESET":"REBOOT",165,155,143,42,true);footer(d,"");
 }
 template<class D> void drawScreen(D&d){
- switch(screen){case HOME:home(d);break;case SPEED:speedScreen(d);break;case TIMER:timerScreen(d);break;case MAP:mapScreen(d);break;case SCANNER:scanScreen(d);break;case SETTINGS:settings(d);break;case ABOUT:about(d);break;case CONFIRM:confirm(d);break;case RADIO_DETAIL:radioDetail(d);break;case SURVEY_CONFIRM:surveyConfirm(d);break;}
+ switch(screen){case HOME:home(d);break;case SPEED:speedScreen(d);break;case TIMER:timerScreen(d);break;case MAP:mapScreen(d);break;case SCANNER:scanScreen(d);break;case SETTINGS:settings(d);break;case ABOUT:about(d);break;case CONFIRM:confirm(d);break;case RADIO_DETAIL:radioDetail(d);break;case SURVEY_CONFIRM:surveyConfirm(d);break;case LAB:labScreen(d);break;case LAB_ENABLE:labEnableScreen(d);break;case LAB_SCENARIO:labScenarioScreen(d);break;}
 }
 void render(){if(spriteReady){frame.resetViewport();frame.fillSprite(th().bg);drawScreen(frame);frame.pushSprite(0,0);}else{tft.resetViewport();drawScreen(tft);}dirty=false;lastRender=millis();}
 void bootStage(const char* msg,int pct){
@@ -395,15 +458,15 @@ void bootAnimation(){
  tft.fillScreen(th().bg);
  for(int i=1;i<=24;i+=animations?1:24){tft.fillRect(75,5,170,108,th().bg);tft.drawCircle(160,58,42,th().line);tft.drawCircle(160,58,49,th().line);emblem(tft,160,58,16+i,th().accent);if(animations)delay(22);}
  emblem(tft,160,58,40,th().accent);
- center(tft,"SPIDEY OS",160,114,4);center(tft,"CYD EDITION / V2.2",160,143,1,th().muted);
+ center(tft,"SPIDEY OS",160,114,4);center(tft,"CYD EDITION / V2.3",160,143,1,th().muted);
  bootStage("Display online",10);
 }
 void go(Screen next){screen=next;dirty=true;}
 void touchTask(){
  int x=0,y=0;bool down=touch.point(x,y);if(!down){pressed=false;return;}if(pressed)return;pressed=true;
- if(screen!=HOME&&y>=215&&x<110){go(screen==RADIO_DETAIL||screen==SURVEY_CONFIRM?SCANNER:HOME);return;}
+ if(screen!=HOME&&y>=215&&x<110){go(screen==RADIO_DETAIL||screen==SURVEY_CONFIRM?SCANNER:screen==LAB_SCENARIO?LAB:screen==LAB_ENABLE?SETTINGS:HOME);return;}
  switch(screen){
- case HOME:if(y>=48&&y<210){int row=(y-48)/54;if(row<3){Screen scenes[]={SPEED,TIMER,MAP,SCANNER,SETTINGS,ABOUT};go(scenes[row*2+(x>=160)]);}}break;
+ case HOME:if(labEnabled&&y>=215&&x>=236){go(LAB);break;}if(y>=48&&y<210){int row=(y-48)/54;if(row<3){Screen scenes[]={SPEED,TIMER,MAP,SCANNER,SETTINGS,ABOUT};go(scenes[row*2+(x>=160)]);}}break;
  case TIMER:
    if(y>=34&&y<64){bool next=x>=160;if(next!=countdown){countdown=next;resetTimer();}}
    else if(y>=154&&y<185){if(x<110)timerToggle();else if(x<210)resetTimer();else if(countdown){if(!swRunning){timerDuration=min(timerDuration+60000UL,99UL*60000);resetTimer();}}else if(swRunning){laps++;lapMs=elapsed();dirty=true;}}
@@ -417,7 +480,11 @@ void touchTask(){
  case SETTINGS:
    if(y>=50&&y<92){themeIndex=constrain((x-8)/78,0,3);saveSettings();}
    else if(y>=99&&y<133){if(x<160)miles=!miles;else animations=!animations;saveSettings();}
-   else if(y>=142&&y<176){confirmReset=x<160;go(CONFIRM);}break;
+   else if(y>=142&&y<176){confirmReset=x<160;go(CONFIRM);}
+   else if(y>=183&&y<211&&x<160){if(labEnabled)setLabMode(false);else go(LAB_ENABLE);}break;
+ case LAB_ENABLE:if(y>=161&&y<197){if(x>=160){setLabMode(true);go(LAB);}else go(SETTINGS);}break;
+ case LAB:if(labEnabled&&y>=34&&y<67){if(x<160)runLabChecks();else go(LAB_SCENARIO);}break;
+ case LAB_SCENARIO:if(labEnabled&&y>=194&&y<213){labScenario=(labScenario+(x<160?2:1))%3;dirty=true;}break;
  case CONFIRM:if(y>=155&&y<198){if(x<160)go(SETTINGS);else if(confirmReset){resetTrip();go(SETTINGS);}else{rebootPending=true;rebootAt=millis();}}break;
  default:break;
  }
@@ -425,14 +492,13 @@ void touchTask(){
 
 void reply(int code,const char* body){http.send(code,"application/json",body);}
 void gpsPost(){
- if(!http.hasArg("plain")||http.arg("plain").length()>1024){reply(400,"{\"ok\":false,\"error\":\"missing or oversized JSON\"}");return;}
- JsonDocument d;if(deserializeJson(d,http.arg("plain"))){reply(400,"{\"ok\":false,\"error\":\"invalid JSON\"}");return;}
+ JsonDocument d;if(!http.hasArg("plain")||!parseObject(http.arg("plain"),d,1024)){reply(400,"{\"ok\":false,\"error\":\"invalid JSON\"}");return;}
  updatePhone(d);phoneGpsOn=true;
  if(!acceptFix(d)){fixesRejected++;reply(422,"{\"ok\":false,\"error\":\"invalid, stale or duplicate GPS fix\"}");return;}
  fixesReceived++;reply(200,"{\"ok\":true}");
 }
 void statusGet(){
- JsonDocument d;d["version"]="2.2";d["gps"]=live();d["gps_state"]=gpsState();d["gps_age_ms"]=gps.valid?millis()-gps.received:0;d["speed_valid"]=speedLive();d["raw_speed_kmh"]=gps.rawSpeed*3.6;d["speed_accuracy"]=gps.speedAccuracy;d["speed_source"]=gps.reportedSpeed?"gnss":"position";d["fixes_received"]=fixesReceived;d["fixes_rejected"]=fixesRejected;d["provider_state"]=providerState;d["satellites"]=satellites;
+ JsonDocument d;d["version"]="2.3";d["lab_enabled"]=labEnabled;d["gps"]=live();d["gps_state"]=gpsState();d["gps_age_ms"]=gps.valid?millis()-gps.received:0;d["speed_valid"]=speedLive();d["raw_speed_kmh"]=gps.rawSpeed*3.6;d["speed_accuracy"]=gps.speedAccuracy;d["speed_source"]=gps.reportedSpeed?"gnss":"position";d["fixes_received"]=fixesReceived;d["fixes_rejected"]=fixesRejected;d["provider_state"]=providerState;d["satellites"]=satellites;
  d["phone_online"]=phoneOnline();d["phone_connected"]=WiFi.softAPgetStationNum()>0;d["phone_gps_on"]=phoneGpsOn&&phoneOnline();d["internet_known"]=internetKnown&&phoneOnline();d["phone_internet"]=phoneInternet&&phoneOnline();d["survey_active"]=surveyActive;d["survey_count"]=surveyCount;d["survey_detail_count"]=surveyDetailCount;d["survey_detail_dropped"]=surveyDetailsDropped;d["manual_active"]=manualActive;d["embedded_ui"]=true;d["display_width"]=tft.width();d["display_height"]=tft.height();d["has_fix"]=gps.valid;d["speed_kmh"]=speedKmh();d["lat"]=gps.lat;d["lon"]=gps.lon;d["accuracy"]=gps.accuracy;
  d["trip_km"]=tripKm;d["max_kmh"]=maxKmh;d["avg_kmh"]=avgKmh();d["trip_ms"]=millis()-tripStart;
  d["sd"]=sdReady;d["fs"]=fsReady;d["ap"]=apReady;d["ble"]=bleReady;d["clients"]=WiFi.softAPgetStationNum();d["heap"]=ESP.getFreeHeap();d["theme"]=themeIndex;d["miles"]=miles;d["motion"]=animations;
@@ -440,7 +506,7 @@ void statusGet(){
  String s;serializeJson(d,s);http.send(200,"application/json",s);
 }
 void phonePost(){
- JsonDocument d;if(!http.hasArg("plain")||http.arg("plain").length()>512||deserializeJson(d,http.arg("plain"))){reply(400,"{\"error\":\"invalid heartbeat\"}");return;}
+ JsonDocument d;if(!http.hasArg("plain")||!parseObject(http.arg("plain"),d,512)){reply(400,"{\"error\":\"invalid heartbeat\"}");return;}
  updatePhone(d);
  reply(200,"{\"ok\":true}");
 }
@@ -468,9 +534,22 @@ void scanGet(){
  JsonArray chans=d["channels"].to<JsonArray>();for(int i=0;i<14;i++)chans.add(latestWifiChannels[i]);
  String s;serializeJson(d,s);http.send(200,"application/json",s);
 }
+void labGet(){
+ if(!labEnabled){reply(403,"{\"error\":\"Security Lab is disabled\"}");return;}
+ JsonDocument d;d["schema"]="spidey.lab-report.v1";d["scope"]="local device validation only";d["ran"]=labRan;d["uptime_ms"]=labTestAt;
+ JsonArray checks=d["checks"].to<JsonArray>();for(unsigned i=0;i<LAB_TEST_COUNT;i++){JsonObject o=checks.add<JsonObject>();o["name"]=labNames[i];o["status"]=labRan?(labChecks[i]?"pass":"fail"):"not_run";}
+ JsonArray findings=d["findings"].to<JsonArray>();
+ JsonObject key=findings.add<JsonObject>();key["name"]="Access point passphrase";key["status"]=defaultApPassword()?"warning":"info";key["detail"]=defaultApPassword()?"Default passphrase configured; change it before shared use.":"Customized passphrase configured; strength not verified.";
+ JsonObject trust=findings.add<JsonObject>();trust["name"]="HTTP trust boundary";trust["status"]="warning";trust["detail"]="Local API relies on Wi-Fi access; it has no per-request application authentication or TLS.";
+ String out;serializeJson(d,out);http.send(200,"application/json",out);
+}
 void controlPost(){
- JsonDocument d;if(deserializeJson(d,http.arg("plain"))){reply(400,"{\"error\":\"invalid JSON\"}");return;}String action=d["action"]|"";
- if(action=="reset_trip")resetTrip();else if(action=="timer_toggle")timerToggle();else if(action=="timer_reset")resetTimer();else if(action=="timer_mode"){countdown=d["countdown"]|false;resetTimer();}
+ JsonDocument d;if(!http.hasArg("plain")||!parseObject(http.arg("plain"),d,1024)){reply(400,"{\"error\":\"invalid JSON or body size\"}");return;}
+ String action=d["action"]|"";
+ if(!knownAction(action.c_str())){reply(400,"{\"error\":\"unknown action\"}");return;}
+ if(action=="lab_mode"){if(!d["enabled"].is<bool>()){reply(400,"{\"error\":\"enabled must be boolean\"}");return;}setLabMode(d["enabled"].as<bool>());}
+ else if(action=="lab_selftest"){if(!labEnabled){reply(403,"{\"error\":\"Security Lab is disabled\"}");return;}runLabChecks();}
+ else if(action=="reset_trip")resetTrip();else if(action=="timer_toggle")timerToggle();else if(action=="timer_reset")resetTimer();else if(action=="timer_mode"){countdown=d["countdown"]|false;resetTimer();}
  else if(action=="timer_duration"){if(swRunning){reply(409,"{\"error\":\"pause timer first\"}");return;}timerDuration=constrain(d["minutes"]|5,1,99)*60000UL;resetTimer();}
  else if(action=="lap"){if(swRunning&&!countdown){laps++;lapMs=elapsed();dirty=true;}}
  else if(action=="theme"){themeIndex=constrain(d["index"]|0,0,3);saveSettings();}
@@ -498,7 +577,7 @@ void setup(){
  http.on("/api/phone",HTTP_POST,phonePost);http.on("/api/survey",HTTP_GET,surveyGet);
  http.on("/api/gps",HTTP_POST,gpsPost);http.on("/api/status",HTTP_GET,statusGet);http.on("/api/route",HTTP_GET,routeGet);
  http.on("/api/scan",HTTP_GET,scanGet);http.on("/api/scan",HTTP_POST,[]{if(startManual(http.arg("kind")=="ble"))reply(202,"{\"scan\":\"started\"}");else reply(409,"{\"error\":\"scan busy or unavailable\"}");});
- http.on("/api/control",HTTP_POST,controlPost);
+ http.on("/api/control",HTTP_POST,controlPost);http.on("/api/lab",HTTP_GET,labGet);
  http.on("/api/tracks.csv",HTTP_GET,[]{if(!sdReady||!SD.exists("/tracks.csv")){http.send(404,"text/plain","No SD route log");return;}File f=SD.open("/tracks.csv");http.sendHeader("Content-Disposition","attachment; filename=tracks.csv");http.streamFile(f,"text/csv");f.close();});
  http.begin();bootStage("Local API running",82);
  NimBLEDevice::init(BLE_NAME);bleReady=NimBLEDevice::isInitialized();bootStage(bleReady?"BLE radio ready":"BLE unavailable",92);
