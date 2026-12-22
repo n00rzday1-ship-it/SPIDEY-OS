@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include <math.h>
+#include <stdint.h>
+
+inline double distanceM(double lat1,double lon1,double lat2,double lon2) {
+  const double r=0.017453292519943295;
+  double dlat=(lat2-lat1)*r,dlon=(lon2-lon1)*r;
+  double h=sin(dlat/2)*sin(dlat/2)+cos(lat1*r)*cos(lat2*r)*sin(dlon/2)*sin(dlon/2);
+  h=fmax(0.0,fmin(1.0,h));
+  return 6371000.0*2*atan2(sqrt(h),sqrt(1-h));
+}
+inline bool validPosition(double lat,double lon,double accuracy,double maxAccuracy) {
+  return isfinite(lat)&&isfinite(lon)&&isfinite(accuracy)&&lat>=-90&&lat<=90&&lon>=-180&&lon<=180&&accuracy>=0&&accuracy<=maxAccuracy;
+}
+inline bool freshFix(bool valid,uint32_t now,uint32_t received,uint32_t maxAge) {
+  return valid && uint32_t(now-received)<maxAge;
+}
+inline bool plausibleStep(double metres,double seconds,double minStep) {
+  return seconds>0&&seconds<=15&&metres>=minStep&&metres<=fmin(150.0,45.0*seconds);
+}
