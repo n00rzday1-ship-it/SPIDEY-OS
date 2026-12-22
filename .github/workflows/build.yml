@@ -73,9 +73,10 @@ jobs:
         with:
           gradle-version: '8.9'
       - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
       - name: Build SPIDEY Android companion
         run: |
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
           gradle -p android :app:assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:
