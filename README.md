@@ -4,6 +4,20 @@
 
 **Created by Noorzzz / Hiddie.** A cycling computer for the ESP32-2432S028 CYD, ILI9341, 320 × 240 landscape.
 
+**[Flash your CYD over USB](https://spidey-os-flash.airtel-new-9255.chatgpt.site)** · **[Watch the 1080p demo · 1 min 10 s](https://spidey-os-flash.airtel-new-9255.chatgpt.site/SpideyOS_Demo_Final_1080p.mp4)** · [Get the Android app](https://github.com/n00rzday1-ship-it/SPIDEY-OS/releases/latest/download/SPIDEY-OS.apk)
+
+[![Play the SPIDEY OS demo showing the CYD ride computer and Android companion](docs/images/spidey-os.webp)](https://spidey-os-flash.airtel-new-9255.chatgpt.site/SpideyOS_Demo_Final_1080p.mp4)
+
+## Flash your CYD
+
+1. Check for an **ESP32-2432S028 with a 4 MB flash chip and ILI9341 display**. Back up the board and export any saved data. The installer can identify the chip and memory size. You need to confirm the LCD model.
+2. Connect the board with a USB data cable. Close any serial monitor, then open the **[SPIDEY OS web flasher](https://spidey-os-flash.airtel-new-9255.chatgpt.site)** in desktop Chrome or Edge.
+3. Choose **Update firmware** for a compatible SPIDEY OS V2 board. Choose **Full install** for a fresh board or recovery. Full install replaces the bootloader, partition table, boot_app0 and firmware. Leave **Replace LittleFS data** unchecked unless you want to overwrite that storage.
+4. Open **Flash files** to see the addresses and checksums. Select **Connect device**, choose the CYD serial port and select **Review and flash**. Confirm the board and files, then select **Flash firmware**. Keep USB connected until verification finishes.
+5. Press RESET if the CYD does not restart. Follow [Phone connection and GPS](#phone-connection-and-gps) to start tracking.
+
+The website checks for a new release each time you open it. **Bundled copy** means the live check failed. Check the build number before flashing. For an exact release without a network connection, save [SPIDEY-Flash.html](https://github.com/n00rzday1-ship-it/SPIDEY-OS/releases/latest/download/SPIDEY-Flash.html) from GitHub and open it locally in desktop Chrome or Edge. [Installer source and verification](flasher/README.md)
+
 ## V2.4 device update
 
 - **Live GNSS sky view:** real phone satellite observations, constellation and receiver ID, azimuth/elevation, C/N0, carrier frequency, used-in-fix status, and downloadable JSON. Available on the CYD and companion. No internet required.
@@ -21,12 +35,13 @@
 - Detailed bounded signal survey JSON with individual public advertisement observations and aggregate sweep metrics.
 - GPX export for recent route points and optional microSD CSV logs. No real GPS or radio measurements are fabricated.
 
-## Install V2.4
+## Downloads and manual installation
 
-Download from [GitHub Releases](https://github.com/n00rzday1-ship-it/SPIDEY-OS/releases/latest):
+The [latest GitHub release](https://github.com/n00rzday1-ship-it/SPIDEY-OS/releases/latest) includes the following files.
 
 | Download | Use |
 |---|---|
+| [SPIDEY-Flash.html](https://github.com/n00rzday1-ship-it/SPIDEY-OS/releases/latest/download/SPIDEY-Flash.html) | Offline USB installer with all five images |
 | [SPIDEY-OS.apk](https://github.com/n00rzday1-ship-it/SPIDEY-OS/releases/latest/download/SPIDEY-OS.apk) | Android companion |
 | [firmware.bin](https://github.com/n00rzday1-ship-it/SPIDEY-OS/releases/latest/download/firmware.bin) | Upgrade a compatible V2 installation |
 | [SPIDEY-OS-cyd_ili9341.zip](https://github.com/n00rzday1-ship-it/SPIDEY-OS/releases/latest/download/SPIDEY-OS-cyd_ili9341.zip) | Full ILI9341 flash package |
@@ -67,6 +82,14 @@ The Android app supports Android 8.0 or later. CI APKs are debug-signed with the
 The recorded route trace works without internet and no street-map tile downloads are needed. It is not a full navigation map. OpenStreetMap opens externally only when tapped and shares the selected coordinates with that website; it requires internet. GPX exports up to 180 recent points; a mounted microSD can retain a longer CSV log. Do not rely on this experimental speedometer for safety-critical decisions.
 
 The optional `tools/termux_gps_bridge.py` remains available as a foreground GPS sender for users of Termux and Termux:API.
+
+## Screen gallery
+
+[![SPIDEY OS V2.4 on the CYD with the six touchscreen controls](docs/images/cyd.webp)](docs/images/cyd.webp)
+
+| Ride dashboard | Live satellite sky view |
+|:---:|:---:|
+| [<img src="docs/images/dashboard.webp" alt="Android dashboard with the speed gauge waiting for a connection" width="320">](docs/images/dashboard.webp) | [<img src="docs/images/satellites.webp" alt="GNSS sky plot with tracked satellites and signals used in the fix" width="320">](docs/images/satellites.webp) |
 
 ## Live satellite sky view
 

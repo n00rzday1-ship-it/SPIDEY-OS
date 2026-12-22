@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-__HASH__'; style-src 'sha256-__CSSHASH__'; img-src data:; font-src data:; connect-src 'self' https://raw.githubusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>SPIDEY OS · CYD Firmware Flasher</title>
+<meta name="description" content="Install SPIDEY OS on a 4 MB ESP32 CYD with an ILI9341 display. Check the hardware, verify your files, and flash over USB.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23b1fa66'/%3E%3Cpath d='M18 3 6 19H14L12 29 26 12H17Z' fill='%23111818'/%3E%3C/svg%3E">
+<style>__STYLE__</style>
+</head>
+<body id="top">
+<svg width="0" height="0" class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<symbol id="spider" viewBox="0 0 40 40"><path d="m20 9 4 5-1 5 4 7-7 9-7-9 4-7-1-5z" fill="currentColor" stroke="none"/><path stroke-width="2.6" d="m17 15-6-4-4 1-3-7m11 14-7-3-5 5m12 2-7 1-4 6m11-3-4 4-1 5m13-21 6-4 4 1 3-7M25 19l7-3 5 5m-12 2 7 1 4 6m-11-3 4 4 1 5"/></symbol>
+<symbol id="git" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .7A11.5 11.5 0 0 0 8.36 23.1c.57.1.78-.25.78-.55v-2.14c-3.2.7-3.87-1.35-3.87-1.35-.52-1.33-1.27-1.68-1.27-1.68-1.05-.72.08-.71.08-.71 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.35.95.1-.74.4-1.24.73-1.52-2.55-.29-5.23-1.28-5.23-5.69 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a10.9 10.9 0 0 1 5.76 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.58.24 2.75.12 3.04.74.8 1.18 1.83 1.18 3.08 0 4.42-2.69 5.4-5.25 5.68.42.36.78 1.05.78 2.12v3.15c0 .3.21.66.79.55A11.5 11.5 0 0 0 12 .7Z"/></symbol>
+<symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+<symbol id="moon" viewBox="0 0 24 24"><path d="M21 14a9.2 9.2 0 0 1-11-11 9.4 9.4 0 1 0 11 11Z"/></symbol>
+<symbol id="usb" viewBox="0 0 24 24"><circle cx="12" cy="19" r="2"/><circle cx="5" cy="9" r="1.5"/><path d="M12 17V3m-3 3 3-3 3 3M5 11v2l7 4m7-10v4l-7 4M17.5 5h3v3h-3z"/></symbol>
+<symbol id="chip" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3m6 0V2M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3M9 9h6v6H9z"/></symbol>
+<symbol id="bolt" viewBox="0 0 24 24"><path d="M14 2 4 14h7l-1 8 10-13h-7z"/></symbol>
+<symbol id="refresh" viewBox="0 0 24 24"><path d="M3 11a9 9 0 0 1 16-5l2 3m0-6v6h-6M21 13a9 9 0 0 1-16 5l-2-3m0 6v-6h6"/></symbol>
+<symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="shield" viewBox="0 0 24 24"><path d="M12 2 4 5v6q0 7 8 11 8-4 8-11V5zM8.5 12l2.5 2.5 5-5"/></symbol>
+<symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+<symbol id="package" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5"/></symbol>
+<symbol id="phone" viewBox="0 0 24 24"><rect x="5.5" y="2" width="13" height="20" rx="3"/><path d="M11 18h2"/></symbol>
+<symbol id="tag" viewBox="0 0 24 24"><path d="M3 3h9l9 9-9 9-9-9z"/><circle cx="8" cy="8" r="1"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+</svg>
+<header><div class="wrap bar">
+<a class="brand" href="#top"><svg><use href="#spider"/></svg><span>SPIDEY <b>OS</b></span></a>
+<nav><a href="#top" class="active">Flasher</a><a href="#downloads">Downloads</a><a href="#guide">Help</a></nav>
+<div class="utilities"><a href="https://github.com/n00rzday1-ship-it/SPIDEY-OS" aria-label="SPIDEY OS on GitHub"><svg><use href="#git"/></svg><span>GitHub</span></a><button id="theme" aria-label="Use light theme"><svg><use href="#sun"/></svg></button></div>
+</div></header>
+<main class="wrap">
+<section class="hero" aria-labelledby="headline">
+<div class="intro">
+<div class="kicker"><svg><use href="#chip"/></svg> ESP32-2432S028 <i></i> ILI9341 <i></i> 4 MB</div>
+<h1 id="headline">Firmware flasher</h1>
+<p>Install or update SPIDEY OS on your CYD directly from your browser using a USB data cable.</p>
+<div class="release"><a id="release" href="https://github.com/n00rzday1-ship-it/SPIDEY-OS/releases/latest"><svg><use href="#tag"/></svg><span id="version">Checking release</span></a><span id="fresh"></span><button aria-label="Check for a new release" title="Check for a new release" id="reload"><svg><use href="#refresh"/></svg></button></div>
+</div>
+<div class="art"><div class="mesh"></div>
+<svg class="traces" viewBox="0 0 600 300" fill="none" aria-hidden="true">
+<g><path d="M0 109h89l39-39h152M10 122h80l43-43h70M30 188h70l42 42h85M5 200h88l44 44h74M40 159h100M585 170h-62l-39 39h-72M598 182h-67l-41 41h-40M565 88h-73l-28 28h-45M590 76H484l-26 26h-92M557 131H420M170 270h69l51-51M487 44h-73l-50 50"/></g>
+<g fill="currentColor"><circle cx="40" cy="159" r="3"/><circle cx="30" cy="188" r="3"/><circle cx="565" cy="88" r="3"/><circle cx="170" cy="270" r="3"/><circle cx="487" cy="44" r="3"/><circle cx="557" cy="131" r="3"/><circle cx="585" cy="170" r="3"/></g></svg>
+<div class="product"><div><img src="__PHOTO__" alt="SPIDEY OS running on the ESP32 CYD display" width="1121" height="701"></div></div>
+</div></section>
+<section class="stage" aria-label="Install SPIDEY OS">
+<div class="modes">
+<h2>Installation mode</h2>
+<fieldset><legend class="sr">Choose an installation</legend>
+<label class="option"><input type="radio" name="mode" value="update" checked><svg><use href="#refresh"/></svg><span><strong>Update firmware</strong><small>For an existing SPIDEY OS V2 setup. Keeps settings and storage.</small></span><i></i></label>
+<label class="option"><input type="radio" name="mode" value="install"><svg><use href="#chip"/></svg><span><strong>Full install</strong><small>For new boards or recovery. Includes boot files and partitions.</small></span><i></i></label>
+</fieldset>
+<label class="fs" hidden><input type="checkbox" id="fs"> Replace LittleFS data <span>Optional</span></label>
+<details id="details"><summary><span id="fileCount">Flash files</span><svg><use href="#down"/></svg></summary><div id="files"></div></details>
+</div>
+<div class="connection">
+<div class="heading"><h2>USB connection</h2><span id="status">Disconnected</span></div>
+<p id="message" role="status" aria-live="polite">Connect your CYD to the computer, then select its USB serial port.</p>
+<div id="activity" hidden><div><span id="phase"></span><b id="percent"></b></div><progress max="100" value="0"></progress></div>
+<button class="primary" id="connect" disabled><svg><use href="#usb"/></svg><span>Connect device</span></button>
+<button id="disconnect" hidden>Disconnect</button>
+<div class="trust"><svg><use href="#shield"/></svg><span>SHA-256 verification before flashing</span></div>
+<details id="logBox" hidden><summary>Session log <svg><use href="#down"/></svg></summary><ol id="log"></ol></details>
+</div></section>
+<section id="downloads"><div class="heading"><h2>Downloads</h2><a id="allReleases" href="https://github.com/n00rzday1-ship-it/SPIDEY-OS/releases">All releases</a></div>
+<div class="links">
+<a data-asset="SPIDEY-OS.apk"><svg><use href="#phone"/></svg><span><strong>Android companion</strong><small>APK · Phone GPS and controls</small></span><svg><use href="#download"/></svg></a>
+<a data-asset="firmware.bin"><svg><use href="#bolt"/></svg><span><strong>Firmware only</strong><small>BIN · Existing V2 boards</small></span><svg><use href="#download"/></svg></a>
+<a data-asset="SPIDEY-OS-cyd_ili9341.zip"><svg><use href="#package"/></svg><span><strong>Full flash package</strong><small>ZIP · All five images</small></span><svg><use href="#download"/></svg></a>
+</div></section>
+<section id="guide"><h2>Flashing help</h2>
+<details><summary>Which hardware and browser do I need?<svg><use href="#down"/></svg></summary><p>Use the 4 MB ESP32-2432S028 CYD with a 320 × 240 ILI9341 panel. Your browser can identify the ESP32 chip and flash size. Check the display type on your board before you confirm. Use desktop Chrome or Edge and a USB cable that carries data. Connecting resets the board.</p></details>
+<details><summary>My board doesn’t appear or connect. What should I try?<svg><use href="#down"/></svg></summary><p>Close other serial monitors and flasher tabs, try another cable or USB port, and check the driver for your board’s USB adapter. If the bootloader won’t respond, hold BOOT while pressing and releasing RESET, then retry the connection and release BOOT.</p></details>
+<details><summary>Which files are written to my board?<svg><use href="#down"/></svg></summary><p>Update writes firmware.bin at 0x10000 only after checking your existing partition table. Full install also writes bootloader.bin at 0x1000, partitions.bin at 0x8000 and boot_app0.bin at 0xE000. Select LittleFS only if you want to replace the data at 0x1E0000. Back up data before installing. No full-chip erase is performed.</p></details>
+<details><summary>How are the release files checked?<svg><use href="#down"/></svg></summary><p>Each file must match the size, address and SHA-256 checksum from the project’s release channel. The ESP32 also checks each written region. USB communication stays in your browser. This site has no analytics and sends no board data to a server. <a data-asset="SHA256SUMS.txt">Download checksums</a> · <a href="https://github.com/n00rzday1-ship-it/SPIDEY-OS/releases/latest/download/SPIDEY-Flash.html">Latest offline installer</a></p></details>
+<details><summary>What do I do after flashing?<svg><use href="#down"/></svg></summary><p>Wait for verification, then press RESET if the board doesn’t restart. Install the companion APK from this release, join SPIDEY_BikeOS Wi-Fi and select Start GPS. Allow precise location and wait for a fix outdoors. The companion is debug-signed. Back up your exports before uninstalling an older APK if the signatures differ.</p></details>
+</section>
+</main>
+<footer class="wrap"><span>SPIDEY OS by Noorzzz / Hiddie</span><a href="https://spidey-os-flash.airtel-new-9255.chatgpt.site/SpideyOS_Demo_Final_1080p.mp4">Watch demo</a><a href="https://github.com/n00rzday1-ship-it/SPIDEY-OS/blob/main/README.md">Documentation</a><button id="licenses">Licenses</button></footer>
+<dialog id="review"><h2>Confirm installation</h2><p id="reviewText"></p><ul id="reviewList"></ul><p id="warning"></p><label><input id="consent" type="checkbox">I confirm my board is an ILI9341 CYD and I’ve backed up my data.</label><div class="actions"><button id="cancel">Cancel</button><button class="primary" id="write" disabled>Flash firmware</button></div></dialog>
+<dialog id="licenseDialog"><h2>Open-source licenses</h2><pre>__LICENSES__</pre><button id="closeLicense">Close</button></dialog>
+<script type="module">__SCRIPT__</script>
+</body></html>
