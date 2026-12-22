@@ -13,7 +13,8 @@
 #include "config.h"
 #include "touch_soft.h"
 #include "ride.h"
-#include "lab.h"
+#include "input.h"
+#include "gnss.h"
 #include "survey.h"
 #include "companion_html.h"
 
@@ -35,44 +36,13 @@ const uint16_t GOOD=rgb(61,220,153),WARN=rgb(255,186,72);
 uint8_t themeIndex=0;
 const Theme& th(){return themes[themeIndex];}
 bool miles=false,animations=true,sdReady=false,fsReady=false,apReady=false,bleReady=false,spriteReady=false,preferencesReady=false;
-enum Screen{HOME,SPEED,TIMER,MAP,SCANNER,SETTINGS,ABOUT,CONFIRM,RADIO_DETAIL,SURVEY_CONFIRM,LAB,LAB_ENABLE,LAB_SCENARIO};
+enum Screen{HOME,SPEED,TIMER,MAP,SCANNER,SETTINGS,ABOUT,CONFIRM,RADIO_DETAIL,SURVEY_CONFIRM,SKY,SAT_DETAIL};
 Screen screen=HOME;
 bool dirty=true,pressed=false,rebootPending=false,confirmReset=false;
 uint32_t rebootAt=0,lastRender=0;
-// Session-only mode: never enabled automatically on boot.
-bool labEnabled=false,labRan=false,labChecks[LAB_TEST_COUNT]={};
-uint8_t labScenario=0;
-uint32_t labTestAt=0;
-const char* const labNames[]={"Body size bounds","Malformed JSON","Coordinate bounds","Stale GPS fix","Replay guard","Action allow-list"};
-const char* const labScenarioNames[]={"Rogue AP alert","Link interruption","BLE advert spike"};
-const char* const labScenarioEvents[][3]={
- {"Training AP: WPA2","Same name: open mode","Unexpected security change"},
- {"Synthetic: link healthy","Synthetic: repeated dropouts","Cause cannot be proven"},
- {"Synthetic: 2 adverts","Synthetic: 50 adverts","Unusual observation rate"}};
-const char* const labScenarioAdvice[]={"Verify the trusted AP identity.","Check logs; do not infer an attack.","Review only authorized inventory."};
-void setLabMode(bool enabled){
- labEnabled=enabled;labRan=false;labScenario=0;labTestAt=0;memset(labChecks,0,sizeof labChecks);
- if(!enabled&&(screen==LAB||screen==LAB_SCENARIO||screen==LAB_ENABLE))screen=SETTINGS;
- dirty=true;
-}
 bool parseObject(const String& body,JsonDocument& doc,size_t maxSize){
  return boundedBody(body.length(),maxSize)&&!deserializeJson(doc,body)&&doc.is<JsonObject>();
 }
-void runLabChecks(){
- if(!labEnabled)return;
- JsonDocument good,bad,array;
- labChecks[0]=labBodyBounds();
- labChecks[1]=parseObject("{\"ok\":true}",good,1024)&&!parseObject("{broken",bad,1024)&&!parseObject("[]",array,1024);
- labChecks[2]=labPositionBounds();
- labChecks[3]=labStaleFix();
- labChecks[4]=labReplay();
- labChecks[5]=labActionList();
- labRan=true;labTestAt=millis();dirty=true;
-}
-unsigned labPassCount(){unsigned n=0;for(bool pass:labChecks)if(pass)n++;return n;}
-bool defaultApPassword(){return strcmp(AP_PASSWORD,"spideybike01")==0;}
-
-
 struct Fix{double lat=0,lon=0,alt=0;float speed=0,rawSpeed=0,accuracy=999,speedAccuracy=-1;uint32_t received=0;bool valid=false,speedValid=false,reportedSpeed=false;}gps;
 struct TrackPoint{double lat,lon;};
 constexpr int TRACK_CAP=180;
@@ -81,6 +51,7 @@ double tripKm=0,maxKmh=0,prevLat=0,prevLon=0,trackLat=0,trackLon=0;
 uint32_t tripStart=0,prevFix=0,trackFix=0;
 bool havePrev=false,haveTrack=false;
 uint32_t phoneAt=0;bool phoneSeen=false,phoneInternet=false,internetKnown=false,phoneGpsOn=false;
+SkySnapshot sky;String skySession="";unsigned skyPage=0;Satellite chosenSatellite={};
 String providerState="waiting",fixSession="";uint64_t fixStamp=0;int satellites=-1;uint32_t fixesReceived=0,fixesRejected=0,nativeAt=0;bool nativeSeen=false;
 uint32_t swStart=0,swElapsed=0,timerDuration=5*60000UL,lapMs=0;
 bool swRunning=false,countdown=false,timerDone=false;
@@ -105,9 +76,9 @@ const char* authLabel(uint8_t a){
  switch(a){case WIFI_AUTH_OPEN:return "OPEN";case WIFI_AUTH_WEP:return "WEP";case WIFI_AUTH_WPA_PSK:return "WPA";case WIFI_AUTH_WPA2_PSK:return "WPA2";case WIFI_AUTH_WPA_WPA2_PSK:return "WPA/WPA2";case WIFI_AUTH_WPA2_ENTERPRISE:return "WPA2 enterprise";case WIFI_AUTH_WPA3_PSK:return "WPA3";case WIFI_AUTH_WPA2_WPA3_PSK:return "WPA2/WPA3";case WIFI_AUTH_WAPI_PSK:return "WAPI";case WIFI_AUTH_WPA3_ENT_192:return "WPA3 enterprise";default:return "Unknown";}
 }
 const char* securityNote(uint8_t a){return a==WIFI_AUTH_OPEN?"No link encryption advertised":a==WIFI_AUTH_WEP||a==WIFI_AUTH_WPA_PSK||a==WIFI_AUTH_WPA_WPA2_PSK?"Legacy mode advertised":"Advertised mode only";}
-bool phoneOnline(){return freshFix(phoneSeen,millis(),phoneAt,PHONE_STALE_MS);}
+bool phoneOnline(){return WiFi.softAPgetStationNum()>0&&freshFix(phoneSeen,millis(),phoneAt,PHONE_STALE_MS);}
 const char* gpsState(){
- if(phoneGpsOn&&freshFix(gps.valid,millis(),gps.received,GPS_STALE_MS)) return gps.accuracy<=GPS_RIDE_ACCURACY_M?"live":"low_accuracy";
+ if(phoneOnline()&&phoneGpsOn&&providerState!="location_off"&&freshFix(gps.valid,millis(),gps.received,GPS_STALE_MS)) return gps.accuracy<=GPS_RIDE_ACCURACY_M?"live":"low_accuracy";
  if(!WiFi.softAPgetStationNum())return "phone_disconnected";
  if(!phoneOnline())return "bridge_offline";
  if(!phoneGpsOn)return "gps_off";
@@ -118,7 +89,8 @@ const char* gpsState(){
 void markPhone(){phoneSeen=true;phoneAt=millis();dirty=true;}
 
 
-bool live(){return phoneGpsOn&&freshFix(gps.valid,millis(),gps.received,GPS_STALE_MS)&&gps.accuracy<=GPS_RIDE_ACCURACY_M;}
+bool skyFresh(){return phoneOnline()&&phoneGpsOn&&providerState!="location_off"&&providerState!="off"&&providerState!="unavailable"&&sky.fresh(millis());}
+bool live(){return phoneOnline()&&phoneGpsOn&&providerState!="location_off"&&freshFix(gps.valid,millis(),gps.received,GPS_STALE_MS)&&gps.accuracy<=GPS_RIDE_ACCURACY_M;}
 bool speedLive(){return live()&&gps.speedValid&&freshFix(gps.valid,millis(),gps.received,GPS_SPEED_STALE_MS);}
 float speedKmh(){return speedLive()?gps.speed*3.6f:0;}
 double avgKmh(){uint32_t age=millis()-tripStart;return age>1000?tripKm/(age/3600000.0):0;}
@@ -143,20 +115,23 @@ void updatePhone(JsonDocument& d){
  markPhone();
  bool native=d["provider_state"].is<const char*>();
  if(native){nativeSeen=true;nativeAt=millis();providerState=trimText(d["provider_state"].as<String>(),24);
-   if(d["satellites"].is<int>())satellites=constrain(d["satellites"].as<int>(),0,100);
+   if(d["satellites"].is<int>())satellites=constrain(d["satellites"].as<int>(),-1,999);
    else if(providerState=="off")satellites=-1;
  }
  if(native||!freshFix(nativeSeen,millis(),nativeAt,PHONE_STALE_MS)){
-   bool on=d["gps_on"]|false;
+   bool on=d["gps_on"]|d["lat"].is<double>();
+   if(!native&&d["lat"].is<double>())providerState="fix";
    // Old browser heartbeats cannot interrupt an active native ride.
    if(phoneGpsOn&&!on&&!d["lat"].is<double>()){gps.speedValid=false;havePrev=haveTrack=false;}
    phoneGpsOn=on;
+   if(!on||providerState=="location_off"||providerState=="off"||providerState=="unavailable"){sky.clear();satellites=-1;gps.speedValid=false;gps.valid=false;havePrev=haveTrack=false;}
  }
  if(d["internet"].is<bool>()){internetKnown=true;phoneInternet=d["internet"]|false;}
 }
 bool acceptFix(JsonDocument& d){
  if(!d["lat"].is<double>()||!d["lon"].is<double>()||!d["accuracy"].is<double>())return false;
  double lat=d["lat"].as<double>(),lon=d["lon"].as<double>(),acc=d["accuracy"].as<double>();
+ if(!d["age_ms"].isNull()&&!d["age_ms"].is<uint32_t>())return false;
  uint32_t age=d["age_ms"]|0U;
  if(!validFixInput(lat,lon,acc,age,GPS_MAX_ACCURACY_M))return false;
  uint32_t now=millis(),sample=now-age;
@@ -168,19 +143,19 @@ bool acceptFix(JsonDocument& d){
  if(timed&&!same){havePrev=haveTrack=false;gps.speedValid=false;}
  if(timed){fixSession=session;fixStamp=stamp;}else{fixSession="";fixStamp=0;}
  double step=havePrev?distanceM(prevLat,prevLon,lat,lon):0;
- bool prevGood=havePrev&&dt>0&&dt<=12;
+ bool prevGood=havePrev&&dt>0&&dt<=GPS_SPEED_STALE_MS/1000.0;
  // Don't bridge a long outage or a large impossible jump with route distance.
  if(prevGood&&step>fmax(25.0,35.0*dt+acc)){havePrev=haveTrack=false;gps.speedValid=false;prevGood=false;}
  float reported=d["speed"]|-1.0f;
  float uncertainty=d["speed_accuracy"]|NAN;
  if(acc>GPS_RIDE_ACCURACY_M){
-   gps.lat=lat;gps.lon=lon;gps.alt=d["altitude"]|0.0;gps.accuracy=acc;gps.received=sample;gps.valid=true;gps.speedValid=false;gps.speed=0;havePrev=haveTrack=false;dirty=true;return true;
+   gps.lat=lat;gps.lon=lon;gps.alt=d["altitude"]|0.0;gps.accuracy=acc;gps.received=sample;gps.valid=true;gps.speedValid=false;gps.speed=0;gps.rawSpeed=0;gps.speedAccuracy=-1;gps.reportedSpeed=false;havePrev=haveTrack=false;dirty=true;return true;
  }
  double anchorDt=haveTrack?double(uint32_t(sample-trackFix))/1000.0:0;
  double anchorStep=haveTrack?distanceM(trackLat,trackLon,lat,lon):0;
  SpeedEstimate estimate=estimateSpeed(reported,uncertainty,anchorStep,anchorDt,acc);
  bool wasValid=gps.speedValid&&prevGood;
- gps.speed=smoothSpeed(gps.speed,estimate.metresPerSecond,dt,wasValid);
+ gps.speed=estimate.valid?smoothSpeed(gps.speed,estimate.metresPerSecond,dt,wasValid):0;
  gps.rawSpeed=estimate.metresPerSecond;gps.speedValid=estimate.valid;gps.reportedSpeed=estimate.reported;gps.speedAccuracy=isfinite(uncertainty)?uncertainty:-1;
  if(!haveTrack||!prevGood){trackLat=lat;trackLon=lon;trackFix=sample;haveTrack=true;appendPoint(lat,lon);}
  else if(estimate.valid&&estimate.reported&&estimate.metresPerSecond==0){trackLat=lat;trackLon=lon;trackFix=sample;}
@@ -299,7 +274,7 @@ template<class D> void header(D&d,const char* name){
  d.drawFastHLine(0,26,320,th().line);
 }
 template<class D> void footer(D&d,const char* right=""){d.fillRect(0,215,320,25,th().panel);d.drawFastHLine(0,215,320,th().line);
- label(d,screen==HOME?"SPIDEY / V2.3":"< HOME",9,223,1,th().text);label(d,trimText(right,29),128,223,1);}
+ label(d,screen==HOME?"SPIDEY / V2.4":"< HOME",9,223,1,th().text);label(d,trimText(right,29),128,223,1);}
 template<class D> void gauge(D&d,int cx,int cy,int radius,float value){
  float maxVal=miles?40:60;int active=constrain((int)(value/maxVal*40),0,40);
  for(int i=0;i<41;i++){
@@ -318,12 +293,12 @@ template<class D> void home(D&d){
  header(d,"SPIDEY OS");
  label(d,"RIDE COMMAND",10,34,1,th().accent);
  label(d,hms(millis()-tripStart),254,34,1);
- const char* names[]={"SPEED","TIMER","GPS ROUTE","RF / BLE","SETTINGS","ABOUT"};
- String values[]={speedLive()?String(units(speedKmh()),1)+" "+speedUnit():"Waiting for GPS",hms(timerValue()),String(routeCount)+" route pts",surveyActive?"Survey active":scanning()?"Scanning...":"Scan nearby",th().name,"ESP32 / CYD"};
- const char* marks[]={"SPD","TMR","GPS","RF","CFG","SYS"};
+ const char* names[]={"SPEED","TIMER","GPS ROUTE","RF / BLE","SETTINGS","SKY VIEW"};
+ String values[]={speedLive()?String(units(speedKmh()),1)+" "+speedUnit():"Waiting for GPS",hms(timerValue()),String(routeCount)+" route pts",surveyActive?"Survey active":scanning()?"Scanning...":"Scan nearby",th().name,skyFresh()?String(sky.count)+" satellites":"Phone GNSS"};
+ const char* marks[]={"SPD","TMR","GPS","RF","CFG","SAT"};
  for(int i=0;i<6;i++){int x=8+(i%2)*156,y=48+(i/2)*54;card(d,x,y,148,48);d.fillRoundRect(x+7,y+7,30,34,5,th().bg);center(d,marks[i],x+22,y+19,1,th().accent);label(d,names[i],x+44,y+6,2,th().text);label(d,trimText(values[i],17),x+44,y+29,1);}
  footer(d,phoneOnline()?"PHONE ONLINE":WiFi.softAPgetStationNum()?"WIFI / START APP":apReady?"AWAITING PHONE":"AP OFFLINE");
- if(labEnabled){d.fillRoundRect(246,218,68,19,5,th().accent);center(d,"LAB >",280,224,1,th().bg);}
+
 }
 template<class D> void speedScreen(D&d){
  header(d,"SPEEDOMETER");card(d,8,35,190,173);gauge(d,103,112,65,units(speedKmh()));
@@ -397,46 +372,58 @@ template<class D> void radioDetail(D&d){
  }
  d.fillRect(0,215,320,25,th().panel);label(d,"< RESULTS",9,223,1,th().text);label(d,"PASSIVE METADATA",155,223,1);
 }
+String satId(const Satellite& a){return String(constellationCode(a.constellation))+String(a.svid);}
+template<class D> void skyScreen(D&d){
+ header(d,"SATELLITE SKY");card(d,8,35,174,172);card(d,188,35,124,172);
+ const int cx=95,cy=116,r=64;
+ for(int ring=1;ring<=3;ring++)d.drawCircle(cx,cy,r*ring/3,th().line);
+ d.drawFastHLine(cx-r,cy,2*r,th().line);d.drawFastVLine(cx,cy-r,2*r,th().line);
+ center(d,"N",cx,39,1);center(d,"S",cx,184,1);label(d,"W",15,112,1);label(d,"E",168,112,1);
+ if(!skyFresh()){center(d,"NO LIVE GNSS",95,104,1,WARN);center(d,"Start phone GPS",95,128,1);label(d,"Waiting for",197,55,1);label(d,"phone data",197,69,1);footer(d,"ANDROID GPS REQUIRED");return;}
+ for(unsigned i=0;i<sky.count;i++){const auto&a=sky.rows[i];int x,y;skyXY(a,cx,cy,r,x,y);uint16_t color=a.used?GOOD:th().muted;d.fillCircle(x,y,a.used?4:3,color);if(a.used)d.drawCircle(x,y,6,th().bg);}
+ label(d,String(sky.used)+" used / "+String(sky.total),195,43,1,GOOD);
+ unsigned pages=(sky.count+3)/4;if(skyPage>=pages)skyPage=pages?pages-1:0;
+ for(unsigned i=0;i<4&&skyPage*4+i<sky.count;i++){const auto&a=sky.rows[skyPage*4+i];int y=60+i*29;d.fillRoundRect(193,y,114,25,4,th().bg);label(d,satId(a),198,y+3,1,a.used?GOOD:th().text);label(d,String(a.cn0,0)+" dBHz",247,y+3,1);label(d,constellationName(a.constellation),198,y+14,1);label(d,">",296,y+14,1);}
+ label(d,"Tap dot or row",35,196,1,th().muted);
+ footer(d,"");
+ if(pages>1){label(d,"< PREV",115,223,1,th().text);label(d,String(skyPage+1)+"/"+String(pages),184,223,1);label(d,"NEXT >",263,223,1,th().text);}
+ else label(d,"GREEN = USED IN FIX",127,223,1,GOOD);
+}
+template<class D> void satelliteDetail(D&d){
+ header(d,"SATELLITE DETAIL");card(d,8,35,304,172);
+ const Satellite* found=nullptr;if(skyFresh())for(unsigned i=0;i<sky.count;i++)if(sameSatellite(chosenSatellite,sky.rows[i])){found=&sky.rows[i];break;}
+ if(!found){center(d,"Signal no longer current",160,94,2,WARN);center(d,"Return to the live sky view.",160,121,1); }
+ else {const Satellite&a=*found;label(d,String(constellationName(a.constellation))+" / "+satId(a),17,44,2,th().text);
+ label(d,a.used?"USED IN CURRENT FIX":"NOT USED IN FIX",17,67,1,a.used?GOOD:WARN);
+ label(d,"AZIMUTH (TRUE NORTH)",17,86,1);label(d,String(a.azimuth,1)+" deg",206,86,1,th().text);
+ label(d,"ELEVATION",17,105,1);label(d,String(a.elevation,1)+" deg",206,105,1,th().text);
+ label(d,"SIGNAL C/N0",17,124,1);label(d,String(a.cn0,1)+" dBHz",206,124,1,th().text);
+ label(d,"CARRIER",17,142,1);label(d,a.frequencyMHz>0?String(a.frequencyMHz,2)+" MHz":"Not reported",206,142,1,th().text);
+ label(d,"SNAPSHOT AGE",17,161,1);label(d,String((millis()-sky.received)/1000)+" sec",206,161,1,th().text);
+ label(d,"Receiver ID, not spacecraft catalog name",17,187,1,th().muted);}
+ d.fillRect(0,215,320,25,th().panel);label(d,"< SKY VIEW",9,223,1,th().text);label(d,"PHONE GNSS",198,223,1);
+}
+void skyTouch(int x,int y){
+ if(!skyFresh())return;
+ if(y>=215){unsigned pages=(sky.count+3)/4;if(x>=250&&skyPage+1<pages)skyPage++;else if(x>=110&&x<177&&skyPage>0)skyPage--;dirty=true;return;}
+ int idx=-1;
+ if(x>=193&&x<308&&y>=60&&y<176){unsigned i=skyPage*4+(y-60)/29;if(i<sky.count)idx=i;}
+ else if(x<182&&y>=42&&y<=184){int best=121;for(unsigned i=0;i<sky.count;i++){int sx,sy;skyXY(sky.rows[i],95,116,64,sx,sy);int dist=(sx-x)*(sx-x)+(sy-y)*(sy-y);if(dist<best){best=dist;idx=i;}}}
+ if(idx>=0){chosenSatellite=sky.rows[idx];screen=SAT_DETAIL;dirty=true;}
+}
 template<class D> void settings(D&d){
  header(d,"SETTINGS");
  label(d,"COLOR THEME",10,36,1);
  for(int i=0;i<4;i++){int x=8+i*78;card(d,x,50,72,42);d.fillCircle(x+36,63,7,themes[i].accent);center(d,themes[i].name,x+36,77,1,themeIndex==i?th().accent:th().text);if(themeIndex==i)d.drawRoundRect(x,50,72,42,8,th().accent);}
  button(d,miles?"Units: MPH":"Units: KM/H",8,99,148,34);button(d,animations?"Motion: ON":"Motion: OFF",164,99,148,34);
  button(d,"RESET TRIP",8,142,148,34);button(d,"REBOOT",164,142,148,34);
- button(d,labEnabled?"LAB: ON":"LAB: OFF",8,183,148,27,labEnabled);
+ button(d,"ABOUT",8,183,148,27);
  label(d,phoneOnline()?(internetKnown?(phoneInternet?"INTERNET ONLINE":"INTERNET OFFLINE"):"INTERNET UNKNOWN"):"PHONE LINK OFF",166,187,1,phoneOnline()?GOOD:WARN);label(d,"192.168.4.1",166,200,1);
  footer(d,"");
 }
-template<class D> void labEnableScreen(D&d){
- header(d,"SECURITY LAB");center(d,"Enable lab mode?",160,47,4);
- center(d,"Local device checks and offline exercises",160,91,1,th().muted);
- center(d,"No disruptive radio traffic is transmitted.",160,113,1,WARN);
- center(d,"Mode resets when the ESP32 restarts.",160,132,1,th().muted);
- button(d,"CANCEL",10,161,148,36);button(d,"ENABLE",162,161,148,36,true);footer(d,"");
-}
-template<class D> void labScreen(D&d){
- header(d,"SECURITY LAB");
- if(!labEnabled){center(d,"Enable in Settings",160,108,2,WARN);footer(d,"");return;}
- button(d,"SELF TEST",8,34,148,33,true);button(d,"EXERCISES",164,34,148,33);
- for(unsigned i=0;i<LAB_TEST_COUNT;i++){int y=75+i*16;
-   label(d,labNames[i],10,y,1,th().text);label(d,labRan?(labChecks[i]?"PASS":"FAIL"):"--",258,y,1,labRan?(labChecks[i]?GOOD:WARN):th().muted);
- }
- label(d,defaultApPassword()?"Default Wi-Fi key: change it":"Custom Wi-Fi key configured",10,176,1,defaultApPassword()?WARN:GOOD);
- label(d,"HTTP API: AP trust only",10,192,1,WARN);
- footer(d,labRan?("LOCAL CHECKS "+String(labPassCount())+"/"+LAB_TEST_COUNT).c_str():"TAP SELF TEST");
-}
-template<class D> void labScenarioScreen(D&d){
- header(d,"LAB EXERCISES");
- label(d,"SIMULATION ONLY",12,39,1,WARN);center(d,labScenarioNames[labScenario],160,57,2,th().text);
- card(d,8,83,304,87);
- for(int i=0;i<3;i++)label(d,labScenarioEvents[labScenario][i],17,91+i*23,1,th().text);
- label(d,labScenarioAdvice[labScenario],10,179,1,th().accent);
- button(d,"PREV",8,194,148,19);button(d,"NEXT",164,194,148,19);
- d.fillRect(0,215,320,25,th().panel);label(d,"< LAB",9,223,1,th().text);label(d,"SYNTHETIC EVENTS",155,223,1);
-}
 template<class D> void about(D&d){
  header(d,"ABOUT");emblem(d,160,72,29,th().accent);center(d,"SPIDEY OS",160,106,4);
- center(d,"V2.3 / CYD EDITION",160,139,2,th().accent);
+ center(d,"V2.4 / CYD EDITION",160,139,2,th().accent);
  center(d,"Created by Noorzzz / Hiddie",160,166,2);
  center(d,"ESP32  |  ILI9341  |  320 x 240",160,189,1,th().muted);footer(d,"");
 }
@@ -446,7 +433,7 @@ template<class D> void confirm(D&d){
  button(d,"CANCEL",12,155,143,42);button(d,confirmReset?"RESET":"REBOOT",165,155,143,42,true);footer(d,"");
 }
 template<class D> void drawScreen(D&d){
- switch(screen){case HOME:home(d);break;case SPEED:speedScreen(d);break;case TIMER:timerScreen(d);break;case MAP:mapScreen(d);break;case SCANNER:scanScreen(d);break;case SETTINGS:settings(d);break;case ABOUT:about(d);break;case CONFIRM:confirm(d);break;case RADIO_DETAIL:radioDetail(d);break;case SURVEY_CONFIRM:surveyConfirm(d);break;case LAB:labScreen(d);break;case LAB_ENABLE:labEnableScreen(d);break;case LAB_SCENARIO:labScenarioScreen(d);break;}
+ switch(screen){case HOME:home(d);break;case SPEED:speedScreen(d);break;case TIMER:timerScreen(d);break;case MAP:mapScreen(d);break;case SCANNER:scanScreen(d);break;case SETTINGS:settings(d);break;case ABOUT:about(d);break;case CONFIRM:confirm(d);break;case RADIO_DETAIL:radioDetail(d);break;case SURVEY_CONFIRM:surveyConfirm(d);break;case SKY:skyScreen(d);break;case SAT_DETAIL:satelliteDetail(d);break;}
 }
 void render(){if(spriteReady){frame.resetViewport();frame.fillSprite(th().bg);drawScreen(frame);frame.pushSprite(0,0);}else{tft.resetViewport();drawScreen(tft);}dirty=false;lastRender=millis();}
 void bootStage(const char* msg,int pct){
@@ -458,15 +445,15 @@ void bootAnimation(){
  tft.fillScreen(th().bg);
  for(int i=1;i<=24;i+=animations?1:24){tft.fillRect(75,5,170,108,th().bg);tft.drawCircle(160,58,42,th().line);tft.drawCircle(160,58,49,th().line);emblem(tft,160,58,16+i,th().accent);if(animations)delay(22);}
  emblem(tft,160,58,40,th().accent);
- center(tft,"SPIDEY OS",160,114,4);center(tft,"CYD EDITION / V2.3",160,143,1,th().muted);
+ center(tft,"SPIDEY OS",160,114,4);center(tft,"CYD EDITION / V2.4",160,143,1,th().muted);
  bootStage("Display online",10);
 }
 void go(Screen next){screen=next;dirty=true;}
 void touchTask(){
  int x=0,y=0;bool down=touch.point(x,y);if(!down){pressed=false;return;}if(pressed)return;pressed=true;
- if(screen!=HOME&&y>=215&&x<110){go(screen==RADIO_DETAIL||screen==SURVEY_CONFIRM?SCANNER:screen==LAB_SCENARIO?LAB:screen==LAB_ENABLE?SETTINGS:HOME);return;}
+ if(screen!=HOME&&y>=215&&x<110){go(screen==RADIO_DETAIL||screen==SURVEY_CONFIRM?SCANNER:screen==SAT_DETAIL?SKY:screen==ABOUT?SETTINGS:HOME);return;}
  switch(screen){
- case HOME:if(labEnabled&&y>=215&&x>=236){go(LAB);break;}if(y>=48&&y<210){int row=(y-48)/54;if(row<3){Screen scenes[]={SPEED,TIMER,MAP,SCANNER,SETTINGS,ABOUT};go(scenes[row*2+(x>=160)]);}}break;
+ case HOME:if(y>=48&&y<210){int row=(y-48)/54;if(row<3){Screen scenes[]={SPEED,TIMER,MAP,SCANNER,SETTINGS,SKY};go(scenes[row*2+(x>=160)]);}}break;
  case TIMER:
    if(y>=34&&y<64){bool next=x>=160;if(next!=countdown){countdown=next;resetTimer();}}
    else if(y>=154&&y<185){if(x<110)timerToggle();else if(x<210)resetTimer();else if(countdown){if(!swRunning){timerDuration=min(timerDuration+60000UL,99UL*60000);resetTimer();}}else if(swRunning){laps++;lapMs=elapsed();dirty=true;}}
@@ -481,10 +468,8 @@ void touchTask(){
    if(y>=50&&y<92){themeIndex=constrain((x-8)/78,0,3);saveSettings();}
    else if(y>=99&&y<133){if(x<160)miles=!miles;else animations=!animations;saveSettings();}
    else if(y>=142&&y<176){confirmReset=x<160;go(CONFIRM);}
-   else if(y>=183&&y<211&&x<160){if(labEnabled)setLabMode(false);else go(LAB_ENABLE);}break;
- case LAB_ENABLE:if(y>=161&&y<197){if(x>=160){setLabMode(true);go(LAB);}else go(SETTINGS);}break;
- case LAB:if(labEnabled&&y>=34&&y<67){if(x<160)runLabChecks();else go(LAB_SCENARIO);}break;
- case LAB_SCENARIO:if(labEnabled&&y>=194&&y<213){labScenario=(labScenario+(x<160?2:1))%3;dirty=true;}break;
+   else if(y>=183&&y<211&&x<160)go(ABOUT);break;
+ case SKY:skyTouch(x,y);break;
  case CONFIRM:if(y>=155&&y<198){if(x<160)go(SETTINGS);else if(confirmReset){resetTrip();go(SETTINGS);}else{rebootPending=true;rebootAt=millis();}}break;
  default:break;
  }
@@ -493,12 +478,11 @@ void touchTask(){
 void reply(int code,const char* body){http.send(code,"application/json",body);}
 void gpsPost(){
  JsonDocument d;if(!http.hasArg("plain")||!parseObject(http.arg("plain"),d,1024)){reply(400,"{\"ok\":false,\"error\":\"invalid JSON\"}");return;}
- updatePhone(d);phoneGpsOn=true;
  if(!acceptFix(d)){fixesRejected++;reply(422,"{\"ok\":false,\"error\":\"invalid, stale or duplicate GPS fix\"}");return;}
- fixesReceived++;reply(200,"{\"ok\":true}");
+ updatePhone(d);phoneGpsOn=true;fixesReceived++;reply(200,"{\"ok\":true}");
 }
 void statusGet(){
- JsonDocument d;d["version"]="2.3";d["lab_enabled"]=labEnabled;d["gps"]=live();d["gps_state"]=gpsState();d["gps_age_ms"]=gps.valid?millis()-gps.received:0;d["speed_valid"]=speedLive();d["raw_speed_kmh"]=gps.rawSpeed*3.6;d["speed_accuracy"]=gps.speedAccuracy;d["speed_source"]=gps.reportedSpeed?"gnss":"position";d["fixes_received"]=fixesReceived;d["fixes_rejected"]=fixesRejected;d["provider_state"]=providerState;d["satellites"]=satellites;
+ JsonDocument d;d["version"]="2.4";d["gps"]=live();d["gps_state"]=gpsState();d["gps_age_ms"]=gps.valid?millis()-gps.received:0;d["speed_valid"]=speedLive();d["raw_speed_kmh"]=speedLive()?gps.rawSpeed*3.6:0;d["speed_accuracy"]=gps.speedAccuracy;d["speed_source"]=speedLive()?(gps.reportedSpeed?"gnss":"position"):"unavailable";d["fixes_received"]=fixesReceived;d["fixes_rejected"]=fixesRejected;d["provider_state"]=providerState;d["satellites"]=skyFresh()?int(sky.used):phoneOnline()&&phoneGpsOn&&providerState=="fix"?satellites:-1;d["gnss_available"]=skyFresh();
  d["phone_online"]=phoneOnline();d["phone_connected"]=WiFi.softAPgetStationNum()>0;d["phone_gps_on"]=phoneGpsOn&&phoneOnline();d["internet_known"]=internetKnown&&phoneOnline();d["phone_internet"]=phoneInternet&&phoneOnline();d["survey_active"]=surveyActive;d["survey_count"]=surveyCount;d["survey_detail_count"]=surveyDetailCount;d["survey_detail_dropped"]=surveyDetailsDropped;d["manual_active"]=manualActive;d["embedded_ui"]=true;d["display_width"]=tft.width();d["display_height"]=tft.height();d["has_fix"]=gps.valid;d["speed_kmh"]=speedKmh();d["lat"]=gps.lat;d["lon"]=gps.lon;d["accuracy"]=gps.accuracy;
  d["trip_km"]=tripKm;d["max_kmh"]=maxKmh;d["avg_kmh"]=avgKmh();d["trip_ms"]=millis()-tripStart;
  d["sd"]=sdReady;d["fs"]=fsReady;d["ap"]=apReady;d["ble"]=bleReady;d["clients"]=WiFi.softAPgetStationNum();d["heap"]=ESP.getFreeHeap();d["theme"]=themeIndex;d["miles"]=miles;d["motion"]=animations;
@@ -509,6 +493,27 @@ void phonePost(){
  JsonDocument d;if(!http.hasArg("plain")||!parseObject(http.arg("plain"),d,512)){reply(400,"{\"error\":\"invalid heartbeat\"}");return;}
  updatePhone(d);
  reply(200,"{\"ok\":true}");
+}
+void gnssPost(){
+ JsonDocument d;if(!http.hasArg("plain")||!parseObject(http.arg("plain"),d,8192)){reply(400,"{\"error\":\"invalid GNSS JSON\"}");return;}
+ if(!d["age_ms"].is<uint32_t>()||!d["stamp"].is<uint64_t>()||!d["session"].is<const char*>()||!d["rows"].is<JsonArray>()||!d["total"].is<unsigned>()||!d["used"].is<unsigned>()){reply(400,"{\"error\":\"invalid GNSS fields\"}");return;}
+ uint32_t age=d["age_ms"];uint64_t stamp=d["stamp"];String session=d["session"].as<String>();JsonArray rows=d["rows"];unsigned total=d["total"],used=d["used"];
+ if(age>=GNSS_STALE_MS||!stamp||!session.length()||session.length()>40||rows.size()>GNSS_CAP||total<rows.size()||total>999||used>total||(session==skySession&&stamp<=sky.stamp)){reply(422,"{\"error\":\"stale or invalid snapshot\"}");return;}
+ if(!phoneOnline()||!phoneGpsOn||providerState=="location_off"||providerState=="off"||providerState=="unavailable"){reply(409,"{\"error\":\"start phone GPS first\"}");return;}
+ SkySnapshot next{};unsigned includedUsed=0;
+ for(JsonVariant v:rows){if(!v.is<JsonArray>()){reply(422,"{\"error\":\"invalid satellite row\"}");return;}JsonArray r=v.as<JsonArray>();
+   if(r.size()!=7||!r[0].is<int>()||!r[1].is<int>()||!r[2].is<double>()||!r[3].is<double>()||!r[4].is<double>()||!r[5].is<bool>()||!r[6].is<double>()||!validSatellite(r[0].as<int>(),r[1].as<int>(),r[2].as<double>(),r[3].as<double>(),r[4].as<double>(),r[6].as<double>())){reply(422,"{\"error\":\"invalid satellite measurement\"}");return;}
+   Satellite a={r[1].as<uint16_t>(),r[0].as<uint8_t>(),r[5].as<bool>(),r[2].as<float>(),r[3].as<float>(),r[4].as<float>(),r[6].as<float>()};
+   for(unsigned i=0;i<next.count;i++)if(sameSatellite(next.rows[i],a)){reply(422,"{\"error\":\"duplicate satellite\"}");return;}
+   if(a.used)includedUsed++;unsigned j=next.count++;while(j>0&&strongerSatellite(a,next.rows[j-1])){next.rows[j]=next.rows[j-1];j--;}next.rows[j]=a;
+ }
+ if(includedUsed>used||used-includedUsed>total-next.count){reply(422,"{\"error\":\"invalid used count\"}");return;}
+ next.total=total;next.used=used;next.received=millis()-age;next.stamp=stamp;next.valid=true;sky=next;skySession=session;dirty=true;reply(200,"{\"ok\":true}");
+}
+void gnssGet(){
+ JsonDocument d;bool fresh=skyFresh();d["live"]=fresh;d["source"]="phone_gnss";d["age_ms"]=fresh?millis()-sky.received:0;d["total"]=fresh?sky.total:0;d["used"]=fresh?sky.used:0;d["shown"]=fresh?sky.count:0;
+ JsonArray rows=d["rows"].to<JsonArray>();if(fresh)for(unsigned i=0;i<sky.count;i++){const auto&a=sky.rows[i];auto r=rows.add<JsonArray>();r.add(a.constellation);r.add(a.svid);r.add(a.azimuth);r.add(a.elevation);r.add(a.cn0);r.add(a.used);r.add(a.frequencyMHz);}
+ String out;serializeJson(d,out);http.send(200,"application/json",out);
 }
 void observationJson(JsonObject o,const RadioObservation& n){
  o["name"]=n.name;o["rssi"]=n.rssi;o["kind"]=n.ble?"ble":"wifi";
@@ -534,22 +539,11 @@ void scanGet(){
  JsonArray chans=d["channels"].to<JsonArray>();for(int i=0;i<14;i++)chans.add(latestWifiChannels[i]);
  String s;serializeJson(d,s);http.send(200,"application/json",s);
 }
-void labGet(){
- if(!labEnabled){reply(403,"{\"error\":\"Security Lab is disabled\"}");return;}
- JsonDocument d;d["schema"]="spidey.lab-report.v1";d["scope"]="local device validation only";d["ran"]=labRan;d["uptime_ms"]=labTestAt;
- JsonArray checks=d["checks"].to<JsonArray>();for(unsigned i=0;i<LAB_TEST_COUNT;i++){JsonObject o=checks.add<JsonObject>();o["name"]=labNames[i];o["status"]=labRan?(labChecks[i]?"pass":"fail"):"not_run";}
- JsonArray findings=d["findings"].to<JsonArray>();
- JsonObject key=findings.add<JsonObject>();key["name"]="Access point passphrase";key["status"]=defaultApPassword()?"warning":"info";key["detail"]=defaultApPassword()?"Default passphrase configured; change it before shared use.":"Customized passphrase configured; strength not verified.";
- JsonObject trust=findings.add<JsonObject>();trust["name"]="HTTP trust boundary";trust["status"]="warning";trust["detail"]="Local API relies on Wi-Fi access; it has no per-request application authentication or TLS.";
- String out;serializeJson(d,out);http.send(200,"application/json",out);
-}
 void controlPost(){
  JsonDocument d;if(!http.hasArg("plain")||!parseObject(http.arg("plain"),d,1024)){reply(400,"{\"error\":\"invalid JSON or body size\"}");return;}
  String action=d["action"]|"";
  if(!knownAction(action.c_str())){reply(400,"{\"error\":\"unknown action\"}");return;}
- if(action=="lab_mode"){if(!d["enabled"].is<bool>()){reply(400,"{\"error\":\"enabled must be boolean\"}");return;}setLabMode(d["enabled"].as<bool>());}
- else if(action=="lab_selftest"){if(!labEnabled){reply(403,"{\"error\":\"Security Lab is disabled\"}");return;}runLabChecks();}
- else if(action=="reset_trip")resetTrip();else if(action=="timer_toggle")timerToggle();else if(action=="timer_reset")resetTimer();else if(action=="timer_mode"){countdown=d["countdown"]|false;resetTimer();}
+ if(action=="reset_trip")resetTrip();else if(action=="timer_toggle")timerToggle();else if(action=="timer_reset")resetTimer();else if(action=="timer_mode"){countdown=d["countdown"]|false;resetTimer();}
  else if(action=="timer_duration"){if(swRunning){reply(409,"{\"error\":\"pause timer first\"}");return;}timerDuration=constrain(d["minutes"]|5,1,99)*60000UL;resetTimer();}
  else if(action=="lap"){if(swRunning&&!countdown){laps++;lapMs=elapsed();dirty=true;}}
  else if(action=="theme"){themeIndex=constrain(d["index"]|0,0,3);saveSettings();}
@@ -577,7 +571,7 @@ void setup(){
  http.on("/api/phone",HTTP_POST,phonePost);http.on("/api/survey",HTTP_GET,surveyGet);
  http.on("/api/gps",HTTP_POST,gpsPost);http.on("/api/status",HTTP_GET,statusGet);http.on("/api/route",HTTP_GET,routeGet);
  http.on("/api/scan",HTTP_GET,scanGet);http.on("/api/scan",HTTP_POST,[]{if(startManual(http.arg("kind")=="ble"))reply(202,"{\"scan\":\"started\"}");else reply(409,"{\"error\":\"scan busy or unavailable\"}");});
- http.on("/api/control",HTTP_POST,controlPost);http.on("/api/lab",HTTP_GET,labGet);
+ http.on("/api/control",HTTP_POST,controlPost);http.on("/api/gnss",HTTP_GET,gnssGet);http.on("/api/gnss",HTTP_POST,gnssPost);
  http.on("/api/tracks.csv",HTTP_GET,[]{if(!sdReady||!SD.exists("/tracks.csv")){http.send(404,"text/plain","No SD route log");return;}File f=SD.open("/tracks.csv");http.sendHeader("Content-Disposition","attachment; filename=tracks.csv");http.streamFile(f,"text/csv");f.close();});
  http.begin();bootStage("Local API running",82);
  NimBLEDevice::init(BLE_NAME);bleReady=NimBLEDevice::isInitialized();bootStage(bleReady?"BLE radio ready":"BLE unavailable",92);

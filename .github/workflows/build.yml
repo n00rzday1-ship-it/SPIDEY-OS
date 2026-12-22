@@ -46,7 +46,7 @@ jobs:
           cp "$B/partitions.bin" dist/partitions.bin
           cp "$B/littlefs.bin" dist/littlefs.bin
           cp "$F/tools/partitions/boot_app0.bin" dist/boot_app0.bin
-          printf '%s\n' 'SPIDEY OS V2.3 CYD - ILI9341' 'Bootloader @ 0x1000' 'Partitions @ 0x8000' 'boot_app0 @ 0xE000' 'Firmware @ 0x10000' 'Optional LittleFS @ 0x1E0000 (UI is embedded in firmware)' '4MB flash. Confirm your actual LCD controller is ILI9341.' > dist/FLASH-README.txt
+          printf '%s\n' 'SPIDEY OS V2.4 CYD - ILI9341' 'Bootloader @ 0x1000' 'Partitions @ 0x8000' 'boot_app0 @ 0xE000' 'Firmware @ 0x10000' 'Optional LittleFS @ 0x1E0000 (UI is embedded in firmware)' '4MB flash. Confirm your actual LCD controller is ILI9341.' > dist/FLASH-README.txt
           cd dist && zip -9 ../SPIDEY-OS-cyd_ili9341.zip ./*
       - uses: actions/upload-artifact@v4
         with:
@@ -56,7 +56,7 @@ jobs:
           retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
-          name: SPIDEY-OS-V2.3-firmware
+          name: SPIDEY-OS-firmware
           path: .pio/build/cyd_ili9341/firmware.bin
           if-no-files-found: error
           retention-days: 30
@@ -84,3 +84,121 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
+
+  release:
+    name: Publish verified release
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [build, android]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.publish.outputs.tag }}
+    concurrency:
+      group: spidey-release-main
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: SPIDEY-OS-cyd_ili9341
+          path: incoming/flash
+      - uses: actions/download-artifact@v4
+        with:
+          name: SPIDEY-OS-Android-companion
+          path: incoming/android
+      - name: Prepare release assets and integrity manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(sed -n "s/.*versionName '\([0-9.]*\)'.*/\1/p" android/app/build.gradle)
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+          mkdir release-assets
+          unzip -q incoming/flash/SPIDEY-OS-cyd_ili9341.zip -d release-assets
+          cp incoming/flash/SPIDEY-OS-cyd_ili9341.zip release-assets/
+          cp incoming/android/app-debug.apk release-assets/SPIDEY-OS.apk
+          cd release-assets
+          for f in bootloader.bin partitions.bin boot_app0.bin firmware.bin littlefs.bin SPIDEY-OS.apk SPIDEY-OS-cyd_ili9341.zip; do test -s "$f"; done
+          printf '{"version":"%s","commit":"%s","build":%s,"board":"ESP32-2432S028 ILI9341","flash_mb":4,"offsets":{"bootloader.bin":"0x1000","partitions.bin":"0x8000","boot_app0.bin":"0xE000","firmware.bin":"0x10000","littlefs.bin":"0x1E0000"}}\n' "$VERSION" "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" > manifest.json
+          sha256sum *.bin *.apk *.zip manifest.json FLASH-README.txt > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - name: Publish firmware and companion together
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(python -c 'import json; print(json.load(open("release-assets/manifest.json"))["version"])')
+          TAG="v${VERSION}-build.${GITHUB_RUN_NUMBER}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          # An older workflow must not replace the latest build after newer main commits.
+          CURRENT=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$CURRENT" != "$GITHUB_SHA" ]]; then echo "Main advanced; skipping obsolete release."; echo "tag=" >> "$GITHUB_OUTPUT"; exit 0; fi
+          cat > /tmp/spidey-release-notes.md <<NOTES
+          # SPIDEY OS V$VERSION · CYD / Android
+          Built from commit $GITHUB_SHA after the firmware and Android CI jobs passed.
+
+          - **Existing compatible V2 installation:** flash firmware.bin at 0x10000. The phone UI is embedded; no LittleFS upload is needed.
+          - **Fresh ILI9341 CYD:** download SPIDEY-OS-cyd_ili9341.zip or use the individual binaries and FLASH-README.txt.
+          - **Android:** download SPIDEY-OS.apk, install, join SPIDEY_BikeOS and start GPS.
+          - Verify file integrity with SHA256SUMS.txt. Back up firmware and data before flashing.
+          - APK is debug-signed. Physical board and phone validation are still required.
+          NOTES
+          if gh release view "$TAG" --json isDraft >/tmp/spidey-release.json 2>/dev/null; then
+            if [[ "$(python -c 'import json; print(json.load(open("/tmp/spidey-release.json"))["isDraft"])')" == True ]]; then
+              gh release upload "$TAG" release-assets/* --clobber
+              gh release edit "$TAG" --draft=false --latest
+            else
+              echo "Release already published; preserving its verified files."
+              rm -f release-assets/*
+              gh release download "$TAG" --dir release-assets
+              (cd release-assets && sha256sum -c SHA256SUMS.txt)
+            fi
+          else
+            gh release create "$TAG" release-assets/* --target "$GITHUB_SHA" --title "SPIDEY OS V$VERSION · Build $GITHUB_RUN_NUMBER" --notes-file /tmp/spidey-release-notes.md --draft
+            gh release edit "$TAG" --draft=false --latest
+          fi
+      - uses: actions/upload-artifact@v4
+        if: steps.publish.outputs.tag != ''
+        with:
+          name: SPIDEY-OS-release-assets
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 30
+
+  package:
+    name: Publish GitHub Packages bundle
+    if: needs.release.outputs.tag != ''
+    needs: release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: spidey-package-main
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: SPIDEY-OS-release-assets
+          path: release-assets
+      - name: Publish linked OCI download bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          cat > Dockerfile <<'DOCKERFILE'
+          FROM scratch
+          COPY release-assets/ /spidey/
+          DOCKERFILE
+          docker build --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA" --label "org.opencontainers.image.description=SPIDEY OS firmware and Android APK download bundle" -t "$IMAGE:$TAG" -t "$IMAGE:latest" .
+          docker push "$IMAGE:$TAG"
+          # Do not move latest backward if a newer main commit arrived.
+          CURRENT=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$CURRENT" == "$GITHUB_SHA" ]]; then docker push "$IMAGE:latest"; fi
