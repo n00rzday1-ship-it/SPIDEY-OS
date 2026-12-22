@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -21,8 +21,13 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install platformio
-      - name: Test GPS validation and distance math
+      - name: Test GPS validation, distance math and survey bounds
         run: g++ -std=c++11 tests/test_ride.cpp -o /tmp/spidey-test && /tmp/spidey-test
+      - name: Browser integration tests
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+          python tests/browser_smoke.py
       - name: Build ILI9341 CYD firmware
         run: python -m platformio run -e cyd_ili9341
       - name: Build companion LittleFS image
@@ -41,11 +46,41 @@ jobs:
           cp "$B/partitions.bin" dist/partitions.bin
           cp "$B/littlefs.bin" dist/littlefs.bin
           cp "$F/tools/partitions/boot_app0.bin" dist/boot_app0.bin
-          printf '%s\n' 'SPIDEY OS CYD - ILI9341' 'Bootloader @ 0x1000' 'Partitions @ 0x8000' 'boot_app0 @ 0xE000' 'Firmware @ 0x10000' 'LittleFS companion @ 0x1E0000' '4MB flash. Confirm your actual LCD controller is ILI9341.' > dist/FLASH-README.txt
+          printf '%s\n' 'SPIDEY OS V2.1 CYD - ILI9341' 'Bootloader @ 0x1000' 'Partitions @ 0x8000' 'boot_app0 @ 0xE000' 'Firmware @ 0x10000' 'Optional LittleFS @ 0x1E0000 (UI is embedded in firmware)' '4MB flash. Confirm your actual LCD controller is ILI9341.' > dist/FLASH-README.txt
           cd dist && zip -9 ../SPIDEY-OS-cyd_ili9341.zip ./*
       - uses: actions/upload-artifact@v4
         with:
           name: SPIDEY-OS-cyd_ili9341
           path: SPIDEY-OS-cyd_ili9341.zip
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SPIDEY-OS-V2.1-firmware
+          path: .pio/build/cyd_ili9341/firmware.bin
+          if-no-files-found: error
+          retention-days: 30
+
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+      - name: Build SPIDEY Android companion
+        run: |
+          gradle -p android :app:assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SPIDEY-OS-Android-companion
+          path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
