@@ -85,7 +85,7 @@ void markPhone(){phoneSeen=true;phoneAt=millis();dirty=true;}
 
 
 bool live(){return phoneGpsOn&&freshFix(gps.valid,millis(),gps.received,GPS_STALE_MS)&&gps.accuracy<=GPS_RIDE_ACCURACY_M;}
-bool speedLive(){return live()&&gps.speedValid;}
+bool speedLive(){return live()&&gps.speedValid&&freshFix(gps.valid,millis(),gps.received,GPS_SPEED_STALE_MS);}
 float speedKmh(){return speedLive()?gps.speed*3.6f:0;}
 double avgKmh(){uint32_t age=millis()-tripStart;return age>1000?tripKm/(age/3600000.0):0;}
 double units(double k){return miles?k*0.621371:k;}
