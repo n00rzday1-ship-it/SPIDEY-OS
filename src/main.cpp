@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <Arduino.h>
 #include <WiFi.h>
+#include <esp_wifi.h>
 #include <WebServer.h>
 #include <SD.h>
 #include <LittleFS.h>
@@ -33,12 +34,12 @@ const uint16_t GOOD=rgb(61,220,153),WARN=rgb(255,186,72);
 uint8_t themeIndex=0;
 const Theme& th(){return themes[themeIndex];}
 bool miles=false,animations=true,sdReady=false,fsReady=false,apReady=false,bleReady=false,spriteReady=false,preferencesReady=false;
-enum Screen{HOME,SPEED,TIMER,MAP,SCANNER,SETTINGS,ABOUT,CONFIRM};
+enum Screen{HOME,SPEED,TIMER,MAP,SCANNER,SETTINGS,ABOUT,CONFIRM,RADIO_DETAIL,SURVEY_CONFIRM};
 Screen screen=HOME;
 bool dirty=true,pressed=false,rebootPending=false,confirmReset=false;
 uint32_t rebootAt=0,lastRender=0;
 
-struct Fix{double lat=0,lon=0,alt=0;float speed=0,accuracy=999;uint32_t received=0;bool valid=false;}gps;
+struct Fix{double lat=0,lon=0,alt=0;float speed=0,rawSpeed=0,accuracy=999,speedAccuracy=-1;uint32_t received=0;bool valid=false,speedValid=false,reportedSpeed=false;}gps;
 struct TrackPoint{double lat,lon;};
 constexpr int TRACK_CAP=180;
 TrackPoint route[TRACK_CAP]; int routeStart=0,routeCount=0;
@@ -46,33 +47,46 @@ double tripKm=0,maxKmh=0,prevLat=0,prevLon=0,trackLat=0,trackLon=0;
 uint32_t tripStart=0,prevFix=0,trackFix=0;
 bool havePrev=false,haveTrack=false;
 uint32_t phoneAt=0;bool phoneSeen=false,phoneInternet=false,internetKnown=false,phoneGpsOn=false;
-String providerState="waiting";
+String providerState="waiting",fixSession="";uint64_t fixStamp=0;int satellites=-1;uint32_t fixesReceived=0,fixesRejected=0,nativeAt=0;bool nativeSeen=false;
 uint32_t swStart=0,swElapsed=0,timerDuration=5*60000UL,lapMs=0;
 bool swRunning=false,countdown=false,timerDone=false;
 uint16_t laps=0;
-struct Network{String name,address;int rssi;};
 constexpr int SCAN_CAP=18;
-Network networks[SCAN_CAP];
-int netCount=0,scanPage=0;
-enum ScanState{IDLE,WIFI_SCAN,BLE_SCAN,SCAN_COMPLETE,SCAN_FAILED};
+RadioObservation scanWork[SCAN_CAP],wifiResults[SCAN_CAP],bleResults[SCAN_CAP],selectedRadio;
+int workCount=0,wifiCount=0,bleCount=0,scanPage=0;
+bool viewBle=false;
+RadioObservation* results(){return viewBle?bleResults:wifiResults;}
+int resultCount(){return viewBle?bleCount:wifiCount;}
+enum ScanState{IDLE,WIFI_SCAN,BLE_SCAN,SCAN_COMPLETE,SCAN_FAILED,SCAN_STOPPING};
 ScanState scanState=IDLE;
-bool scanIsBle=false; String scanNote="Tap a scan button";
-bool surveyActive=false,surveyInFlight=false,surveyNextBle=false;uint32_t surveyStarted=0,surveyNextAt=0,scanStarted=0;unsigned surveyCount=0;
+bool scanIsBle=false,manualActive=false,manualBle=false;
+String scanNote="Select Wi-Fi or BLE";
+bool surveyActive=false,surveyInFlight=false,surveyNextBle=false;
+uint32_t surveyStarted=0,surveyNextAt=0,scanStarted=0,manualNextAt=0,stopAt=0;
+unsigned surveyCount=0,surveyDetailCount=0,surveyDetailsDropped=0;
 SurveySample surveySamples[SURVEY_CAP];
+SurveyDetail surveyDetails[SURVEY_DETAIL_CAP];
+uint16_t latestWifiChannels[14]={};
+const char* authLabel(uint8_t a){
+ switch(a){case WIFI_AUTH_OPEN:return "OPEN";case WIFI_AUTH_WEP:return "WEP";case WIFI_AUTH_WPA_PSK:return "WPA";case WIFI_AUTH_WPA2_PSK:return "WPA2";case WIFI_AUTH_WPA_WPA2_PSK:return "WPA/WPA2";case WIFI_AUTH_WPA2_ENTERPRISE:return "WPA2 enterprise";case WIFI_AUTH_WPA3_PSK:return "WPA3";case WIFI_AUTH_WPA2_WPA3_PSK:return "WPA2/WPA3";case WIFI_AUTH_WAPI_PSK:return "WAPI";case WIFI_AUTH_WPA3_ENT_192:return "WPA3 enterprise";default:return "Unknown";}
+}
+const char* securityNote(uint8_t a){return a==WIFI_AUTH_OPEN?"No link encryption advertised":a==WIFI_AUTH_WEP||a==WIFI_AUTH_WPA_PSK||a==WIFI_AUTH_WPA_WPA2_PSK?"Legacy mode advertised":"Advertised mode only";}
 bool phoneOnline(){return freshFix(phoneSeen,millis(),phoneAt,PHONE_STALE_MS);}
 const char* gpsState(){
- if(freshFix(gps.valid,millis(),gps.received,GPS_STALE_MS)) return gps.accuracy<=GPS_RIDE_ACCURACY_M?"live":"low_accuracy";
+ if(phoneGpsOn&&freshFix(gps.valid,millis(),gps.received,GPS_STALE_MS)) return gps.accuracy<=GPS_RIDE_ACCURACY_M?"live":"low_accuracy";
  if(!WiFi.softAPgetStationNum())return "phone_disconnected";
  if(!phoneOnline())return "bridge_offline";
  if(!phoneGpsOn)return "gps_off";
+ if(providerState=="location_off")return "location_off";
  if(gps.valid)return "stale";
  return "waiting";
 }
 void markPhone(){phoneSeen=true;phoneAt=millis();dirty=true;}
 
 
-bool live(){return freshFix(gps.valid,millis(),gps.received,GPS_STALE_MS)&&gps.accuracy<=GPS_RIDE_ACCURACY_M;}
-float speedKmh(){return live()?gps.speed*3.6f:0;}
+bool live(){return phoneGpsOn&&freshFix(gps.valid,millis(),gps.received,GPS_STALE_MS)&&gps.accuracy<=GPS_RIDE_ACCURACY_M;}
+bool speedLive(){return live()&&gps.speedValid;}
+float speedKmh(){return speedLive()?gps.speed*3.6f:0;}
 double avgKmh(){uint32_t age=millis()-tripStart;return age>1000?tripKm/(age/3600000.0):0;}
 double units(double k){return miles?k*0.621371:k;}
 const char* speedUnit(){return miles?"MPH":"KM/H";}
@@ -91,78 +105,140 @@ void ensureLog(){
  if(!sdReady||SD.exists("/tracks.csv"))return;
  File f=SD.open("/tracks.csv",FILE_WRITE);if(f){f.println("ms,lat,lon,speed_kmh,accuracy_m");f.close();}
 }
+void updatePhone(JsonDocument& d){
+ markPhone();
+ bool native=d["provider_state"].is<const char*>();
+ if(native){nativeSeen=true;nativeAt=millis();providerState=trimText(d["provider_state"].as<String>(),24);
+   if(d["satellites"].is<int>())satellites=constrain(d["satellites"].as<int>(),0,100);
+   else if(providerState=="off")satellites=-1;
+ }
+ if(native||!freshFix(nativeSeen,millis(),nativeAt,PHONE_STALE_MS)){
+   bool on=d["gps_on"]|false;
+   // Old browser heartbeats cannot interrupt an active native ride.
+   if(phoneGpsOn&&!on&&!d["lat"].is<double>()){gps.speedValid=false;havePrev=haveTrack=false;}
+   phoneGpsOn=on;
+ }
+ if(d["internet"].is<bool>()){internetKnown=true;phoneInternet=d["internet"]|false;}
+}
 bool acceptFix(JsonDocument& d){
  if(!d["lat"].is<double>()||!d["lon"].is<double>()||!d["accuracy"].is<double>())return false;
  double lat=d["lat"].as<double>(),lon=d["lon"].as<double>(),acc=d["accuracy"].as<double>();
- if(!validPosition(lat,lon,acc,GPS_MAX_ACCURACY_M))return false;
- uint32_t now=millis();
- double dt=(now-prevFix)/1000.0,step=havePrev?distanceM(prevLat,prevLon,lat,lon):0;
- bool moving=havePrev&&plausibleStep(step,dt,fmax((double)GPS_MIN_STEP_M,acc*0.25));
+ uint32_t age=d["age_ms"]|0U;
+ if(!validPosition(lat,lon,acc,GPS_MAX_ACCURACY_M)||age>8000)return false;
+ uint32_t now=millis(),sample=now-age;
+ String session=d["session"]|"";
+ uint64_t stamp=d["fix_elapsed_ms"]|uint64_t(0);
+ bool timed=session.length()>0&&session.length()<=40&&stamp>0, same=timed&&fixSession==session&&fixStamp>0;
+ if(timed&&!newFixStamp(fixStamp,stamp,same))return false;
+ double dt=same?double(stamp-fixStamp)/1000.0:double(uint32_t(sample-prevFix))/1000.0;
+ if(timed&&!same){havePrev=haveTrack=false;gps.speedValid=false;}
+ if(timed){fixSession=session;fixStamp=stamp;}else{fixSession="";fixStamp=0;}
+ double step=havePrev?distanceM(prevLat,prevLon,lat,lon):0;
+ bool prevGood=havePrev&&dt>0&&dt<=12;
+ // Don't bridge a long outage or a large impossible jump with route distance.
+ if(prevGood&&step>fmax(25.0,35.0*dt+acc)){havePrev=haveTrack=false;gps.speedValid=false;prevGood=false;}
  float reported=d["speed"]|-1.0f;
+ float uncertainty=d["speed_accuracy"]|NAN;
  if(acc>GPS_RIDE_ACCURACY_M){
-   gps.lat=lat;gps.lon=lon;gps.alt=d["altitude"]|0.0;gps.accuracy=acc;gps.received=now;gps.valid=true;gps.speed=0;havePrev=haveTrack=false;dirty=true;return true;
+   gps.lat=lat;gps.lon=lon;gps.alt=d["altitude"]|0.0;gps.accuracy=acc;gps.received=sample;gps.valid=true;gps.speedValid=false;gps.speed=0;havePrev=haveTrack=false;dirty=true;return true;
  }
- gps.speed=isfinite(reported)&&reported>=0?constrain(reported,0.0f,45.0f):(moving?float(step/dt):0.0f);
- // Keep a separate route anchor so several small forward movements accumulate.
- if(!haveTrack||!havePrev||dt>15){trackLat=lat;trackLon=lon;trackFix=now;haveTrack=true;appendPoint(lat,lon);}
- else{
-   double trackStep=distanceM(trackLat,trackLon,lat,lon),trackDt=(now-trackFix)/1000.0;
-   if(plausibleStep(trackStep,trackDt,fmax((double)GPS_MIN_STEP_M,acc*0.25))){tripKm+=trackStep/1000;appendPoint(lat,lon);trackLat=lat;trackLon=lon;trackFix=now;}
-   else if(trackDt>15){trackLat=lat;trackLon=lon;trackFix=now;}
- }
- gps.lat=lat;gps.lon=lon;gps.alt=d["altitude"]|0.0;gps.accuracy=acc;gps.received=now;gps.valid=true;
- maxKmh=fmax(maxKmh,gps.speed*3.6);prevLat=lat;prevLon=lon;prevFix=now;havePrev=true;
- if(sdReady){File f=SD.open("/tracks.csv",FILE_APPEND);if(f){f.printf("%lu,%.7f,%.7f,%.2f,%.1f\n",(unsigned long)now,lat,lon,gps.speed*3.6f,acc);f.close();}}
+ double anchorDt=haveTrack?double(uint32_t(sample-trackFix))/1000.0:0;
+ double anchorStep=haveTrack?distanceM(trackLat,trackLon,lat,lon):0;
+ SpeedEstimate estimate=estimateSpeed(reported,uncertainty,anchorStep,anchorDt,acc);
+ bool wasValid=gps.speedValid&&prevGood;
+ gps.speed=smoothSpeed(gps.speed,estimate.metresPerSecond,dt,wasValid);
+ gps.rawSpeed=estimate.metresPerSecond;gps.speedValid=estimate.valid;gps.reportedSpeed=estimate.reported;gps.speedAccuracy=isfinite(uncertainty)?uncertainty:-1;
+ if(!haveTrack||!prevGood){trackLat=lat;trackLon=lon;trackFix=sample;haveTrack=true;appendPoint(lat,lon);}
+ else if(estimate.valid&&estimate.reported&&estimate.metresPerSecond==0){trackLat=lat;trackLon=lon;trackFix=sample;}
+ else if(plausibleStep(anchorStep,anchorDt,fmax(2.0,acc*0.35))&&(estimate.valid||anchorStep>=fmax(4.0,acc*0.7))){
+   tripKm+=anchorStep/1000;appendPoint(lat,lon);trackLat=lat;trackLon=lon;trackFix=sample;
+ }else if(anchorDt>12){trackLat=lat;trackLon=lon;trackFix=sample;}
+ gps.lat=lat;gps.lon=lon;gps.alt=d["altitude"]|0.0;gps.accuracy=acc;gps.received=sample;gps.valid=true;
+ if(gps.speedValid)maxKmh=fmax(maxKmh,gps.speed*3.6);
+ prevLat=lat;prevLon=lon;prevFix=sample;havePrev=true;
+ if(sdReady){File f=SD.open("/tracks.csv",FILE_APPEND);if(f){f.printf("%lu,%.7f,%.7f,%.2f,%.1f\n",(unsigned long)sample,lat,lon,gps.speedValid?gps.speed*3.6f:-1.f,acc);f.close();}}
  dirty=true;return true;
 }
 
-void addNetwork(String name,String address,int rssi){
- int pos=netCount;
- if(pos==SCAN_CAP){if(rssi<=networks[pos-1].rssi)return;pos--;}else netCount++;
- while(pos>0&&networks[pos-1].rssi<rssi){networks[pos]=networks[pos-1];pos--;}
- networks[pos]={name.length()?name:"(unnamed)",address,rssi};
+RadioObservation makeObservation(const String& name,int rssi,bool ble){
+ RadioObservation n={};n.ble=ble;n.rssi=boundedRssi(rssi);n.auth=255;
+ String text=name.length()?name:"(unnamed)";
+ // Limit presentation to readable ASCII; never store raw advertisement payloads.
+ for(unsigned i=0;i<32&&i<text.length();i++){unsigned char c=text[i];n.name[i]=c>=32&&c<127?c:'?';}
+ return n;
 }
-bool scanning(){return scanState==WIFI_SCAN||scanState==BLE_SCAN;}
+void addNetwork(const RadioObservation& n){
+ int pos=workCount;
+ if(pos==SCAN_CAP){if(n.rssi<=scanWork[pos-1].rssi)return;pos--;}else workCount++;
+ while(pos>0&&scanWork[pos-1].rssi<n.rssi){scanWork[pos]=scanWork[pos-1];pos--;}
+ scanWork[pos]=n;
+}
+bool scanning(){return scanState==WIFI_SCAN||scanState==BLE_SCAN||scanState==SCAN_STOPPING;}
 bool startScan(bool ble,bool survey=false){
  if(scanning()||(surveyActive&&!survey))return false;
- scanStarted=millis();surveyInFlight=survey;
- netCount=scanPage=0;scanIsBle=ble;dirty=true;
+ scanStarted=millis();surveyInFlight=survey;workCount=0;scanIsBle=ble;dirty=true;
  if(ble){
    if(!bleReady){scanState=SCAN_FAILED;scanNote="BLE unavailable";return false;}
    NimBLEScan* s=NimBLEDevice::getScan();s->clearResults();s->setActiveScan(false);s->setMaxResults(SCAN_CAP);
-   if(!s->start(3500,false,true)){scanState=SCAN_FAILED;scanNote="BLE scan failed";return false;}
-   scanState=BLE_SCAN;scanNote="Listening for BLE adverts...";
+   // BLE and Wi-Fi share one radio; short passive slices leave headroom for GPS.
+   s->setInterval(120);s->setWindow(45);
+   if(!s->start(2200,false,true)){scanState=SCAN_FAILED;scanNote="BLE scan failed";return false;}
+   scanState=BLE_SCAN;scanNote="Listening for BLE adverts";
  }else{
-   WiFi.scanDelete();int n=WiFi.scanNetworks(true,false,true,120);
+   WiFi.scanDelete();int n=WiFi.scanNetworks(true,true,true,110);
    if(n==WIFI_SCAN_FAILED){scanState=SCAN_FAILED;scanNote="Wi-Fi scan failed";return false;}
-   scanState=WIFI_SCAN;scanNote="Finding nearby access points...";
+   scanState=WIFI_SCAN;scanNote="Passive Wi-Fi sweep";
  }
  return true;
 }
 void recordSurvey(bool ok,int total,int sum,int peak,const uint16_t* channels=nullptr){
  if(!surveyInFlight)return;surveyInFlight=false;
  if(surveyCount>=SURVEY_CAP){surveyActive=false;return;}
+ unsigned index=surveyCount;
  SurveySample& v=surveySamples[surveyCount++];v={};v.elapsed_ms=millis()-surveyStarted;v.ble=scanIsBle;v.ok=ok;v.count=total>0?total:0;v.average_dbm=total>0?sum/total:0;v.peak_dbm=total>0?peak:0;
  if(channels)for(int i=0;i<14;i++)v.channels[i]=channels[i];
- if(surveyCount>=SURVEY_CAP)surveyActive=false;
- surveyNextAt=millis()+3000;dirty=true;
+ if(ok){for(int i=0;i<workCount;i++){if(surveyDetailCount<SURVEY_DETAIL_CAP)surveyDetails[surveyDetailCount++]={scanWork[i],uint8_t(index)};else surveyDetailsDropped++;}if(total>workCount)surveyDetailsDropped+=total-workCount;}
+ if(surveyCount>=SURVEY_CAP||surveyDetailCount>=SURVEY_DETAIL_CAP)surveyActive=false;
+ surveyNextAt=millis()+3500;dirty=true;
 }
-bool startSurvey(){if(surveyActive||scanning())return false;surveyCount=0;surveyStarted=surveyNextAt=millis();surveyNextBle=false;surveyActive=true;dirty=true;return true;}
-void stopSurvey(){surveyActive=false;surveyInFlight=false;dirty=true;}
-void surveyTask(){if(!surveyActive||scanning())return;if((int32_t)(millis()-surveyNextAt)<0)return;bool ble=surveyNextBle;surveyNextBle=!surveyNextBle;if(!startScan(ble,true)){recordSurvey(false,0,0,0);surveyNextAt=millis()+3000;}}
+void cancelScan(){
+ if(!scanning()||scanState==SCAN_STOPPING)return;
+ if(scanState==BLE_SCAN){NimBLEDevice::getScan()->stop();NimBLEDevice::getScan()->clearResults();}
+ else esp_wifi_scan_stop();
+ surveyInFlight=false;scanState=SCAN_STOPPING;stopAt=millis();scanNote="Stopping...";dirty=true;
+}
+void stopSurvey(){surveyActive=false;manualActive=false;surveyInFlight=false;cancelScan();dirty=true;}
+bool startSurvey(){if(surveyActive||scanning()||manualActive)return false;surveyCount=surveyDetailCount=surveyDetailsDropped=0;surveyStarted=surveyNextAt=millis();surveyNextBle=false;surveyActive=true;dirty=true;return true;}
+bool startManual(bool ble){if(surveyActive||scanning()||manualActive)return false;viewBle=manualBle=ble;scanPage=0;manualNextAt=millis();manualActive=true;dirty=true;return true;}
+void stopManual(){manualActive=false;cancelScan();dirty=true;}
+void surveyTask(){
+ if(scanning())return;
+ if(surveyActive&&(int32_t)(millis()-surveyNextAt)>=0){bool ble=surveyNextBle;surveyNextBle=!surveyNextBle;if(!startScan(ble,true)){recordSurvey(false,0,0,0);surveyNextAt=millis()+3500;}}
+ else if(manualActive&&(int32_t)(millis()-manualNextAt)>=0){if(!startScan(manualBle)){manualActive=false;dirty=true;}}
+}
+void finishScan(){
+ RadioObservation* dest=scanIsBle?bleResults:wifiResults;
+ memcpy(dest,scanWork,workCount*sizeof(RadioObservation));
+ if(scanIsBle)bleCount=workCount;else wifiCount=workCount;
+ if(viewBle==scanIsBle&&scanPage*4>=workCount)scanPage=0;
+ scanState=SCAN_COMPLETE;manualNextAt=millis()+3500;dirty=true;
+}
 void scanTask(){
- if(scanning()&&millis()-scanStarted>18000){if(scanIsBle)NimBLEDevice::getScan()->stop();else WiFi.scanDelete();scanState=SCAN_FAILED;scanNote="Scan timed out";recordSurvey(false,0,0,0);dirty=true;return;}
+ if(scanState==SCAN_STOPPING){
+   if(millis()-stopAt<700)return;
+   if(!scanIsBle)WiFi.scanDelete();scanState=IDLE;scanNote="Stopped - results kept";dirty=true;return;
+ }
+ if(scanning()&&millis()-scanStarted>15000){recordSurvey(false,0,0,0);manualActive=false;cancelScan();return;}
  if(scanState==WIFI_SCAN){int n=WiFi.scanComplete();if(n==WIFI_SCAN_RUNNING)return;
-   if(n<0){scanState=SCAN_FAILED;scanNote="Wi-Fi scan failed";recordSurvey(false,0,0,0);}else{
-     int sum=0,peak=-127;uint16_t channels[14]={};for(int i=0;i<n;i++){int r=boundedRssi(WiFi.RSSI(i)),ch=WiFi.channel(i);sum+=r;peak=max(peak,r);if(ch>=1&&ch<=14)channels[ch-1]++;addNetwork(WiFi.SSID(i),"CH "+String(ch),r);}
-     recordSurvey(true,n,sum,peak,channels);
-     scanState=SCAN_COMPLETE;scanNote=String(n)+" access points";
+   if(n<0){scanState=SCAN_FAILED;scanNote="Wi-Fi scan failed";recordSurvey(false,0,0,0);manualActive=false;}else{
+     int sum=0,peak=-127;uint16_t channels[14]={};for(int i=0;i<n;i++){int r=boundedRssi(WiFi.RSSI(i)),ch=WiFi.channel(i);sum+=r;peak=max(peak,r);if(ch>=1&&ch<=14)channels[ch-1]++;auto v=makeObservation(WiFi.SSID(i),r,false);v.channel=ch;v.auth=WiFi.encryptionType(i);addNetwork(v);}
+     memcpy(latestWifiChannels,channels,sizeof channels);recordSurvey(true,n,sum,peak,channels);finishScan();
+     scanNote=String(n)+" Wi-Fi observations";
    }WiFi.scanDelete();dirty=true;
  }else if(scanState==BLE_SCAN){NimBLEScan* s=NimBLEDevice::getScan();if(s->isScanning())return;
    NimBLEScanResults res=s->getResults();int n=res.getCount();
-   int sum=0,peak=-127,observed=0;for(int i=0;i<n;i++){const NimBLEAdvertisedDevice* dev=res.getDevice(i);if(dev){int r=boundedRssi(dev->getRSSI());sum+=r;peak=max(peak,r);observed++;addNetwork(String(dev->getName().c_str()),"BLE advert",r);}}
-   recordSurvey(true,observed,sum,peak);
-   s->clearResults();scanState=SCAN_COMPLETE;scanNote=String(n)+" BLE advertisers";dirty=true;
+   int sum=0,peak=-127,observed=0;for(int i=0;i<n;i++){const NimBLEAdvertisedDevice* dev=res.getDevice(i);if(dev){int r=boundedRssi(dev->getRSSI());sum+=r;peak=max(peak,r);observed++;auto v=makeObservation(String(dev->getName().c_str()),r,true);v.services=dev->getServiceUUIDCount();v.connectable=dev->isConnectable();v.hasAppearance=dev->haveAppearance();if(v.hasAppearance)v.appearance=dev->getAppearance();v.hasTxPower=dev->haveTXPower();if(v.hasTxPower)v.txPower=dev->getTXPower();addNetwork(v);}}
+   recordSurvey(true,observed,sum,peak);finishScan();s->clearResults();scanNote=String(n)+" BLE observations";dirty=true;
  }
 }
 
@@ -185,11 +261,11 @@ template<class D> void header(D&d,const char* name){
  d.fillCircle(217,9,3,phoneOnline()?GOOD:WARN);
  label(d,phoneOnline()?"LINK ON":(WiFi.softAPgetStationNum()?"WI-FI":"LINK OFF"),225,5,1,phoneOnline()?GOOD:WARN);
  d.fillCircle(217,19,3,live()?GOOD:WARN);
- label(d,live()?"GPS LIVE":(freshFix(gps.valid,millis(),gps.received,GPS_STALE_MS)&&gps.accuracy>GPS_RIDE_ACCURACY_M?"LOW ACC":"GPS WAIT"),225,15,1,live()?GOOD:WARN);
+ label(d,live()?"GPS LIVE":(!phoneGpsOn?"GPS OFF":(freshFix(gps.valid,millis(),gps.received,GPS_STALE_MS)&&gps.accuracy>GPS_RIDE_ACCURACY_M?"LOW ACC":"GPS WAIT")),225,15,1,live()?GOOD:WARN);
  d.drawFastHLine(0,26,320,th().line);
 }
 template<class D> void footer(D&d,const char* right=""){d.fillRect(0,215,320,25,th().panel);d.drawFastHLine(0,215,320,th().line);
- label(d,screen==HOME?"SPIDEY / V2.1":"< HOME",9,223,1,th().text);label(d,trimText(right,29),128,223,1);}
+ label(d,screen==HOME?"SPIDEY / V2.2":"< HOME",9,223,1,th().text);label(d,trimText(right,29),128,223,1);}
 template<class D> void gauge(D&d,int cx,int cy,int radius,float value){
  float maxVal=miles?40:60;int active=constrain((int)(value/maxVal*40),0,40);
  for(int i=0;i<41;i++){
@@ -198,7 +274,7 @@ template<class D> void gauge(D&d,int cx,int cy,int radius,float value){
    uint16_t col=i<=active&&value>0?th().accent:th().line;
    d.drawLine(x,y,x2,y2,col);d.drawLine(x+1,y,x2+1,y2,col);
  }
- center(d,live()?String(value,1):"--.-",cx,cy-19,4);
+ center(d,speedLive()?String(value,1):"--.-",cx,cy-19,4);
  center(d,speedUnit(),cx,cy+13,2,th().muted);
 }
 template<class D> void stat(D&d,const char*name,String val,const char*unit,int x,int y,int w,int h){
@@ -209,18 +285,18 @@ template<class D> void home(D&d){
  label(d,"RIDE COMMAND",10,34,1,th().accent);
  label(d,hms(millis()-tripStart),254,34,1);
  const char* names[]={"SPEED","TIMER","GPS ROUTE","RF / BLE","SETTINGS","ABOUT"};
- String values[]={live()?String(units(speedKmh()),1)+" "+speedUnit():"Waiting for GPS",hms(timerValue()),String(routeCount)+" route pts",surveyActive?"Survey active":scanning()?"Scanning...":"Scan nearby",th().name,"ESP32 / CYD"};
+ String values[]={speedLive()?String(units(speedKmh()),1)+" "+speedUnit():"Waiting for GPS",hms(timerValue()),String(routeCount)+" route pts",surveyActive?"Survey active":scanning()?"Scanning...":"Scan nearby",th().name,"ESP32 / CYD"};
  const char* marks[]={"SPD","TMR","GPS","RF","CFG","SYS"};
  for(int i=0;i<6;i++){int x=8+(i%2)*156,y=48+(i/2)*54;card(d,x,y,148,48);d.fillRoundRect(x+7,y+7,30,34,5,th().bg);center(d,marks[i],x+22,y+19,1,th().accent);label(d,names[i],x+44,y+6,2,th().text);label(d,trimText(values[i],17),x+44,y+29,1);}
  footer(d,phoneOnline()?"PHONE ONLINE":WiFi.softAPgetStationNum()?"WIFI / START APP":apReady?"AWAITING PHONE":"AP OFFLINE");
 }
 template<class D> void speedScreen(D&d){
  header(d,"SPEEDOMETER");card(d,8,35,190,173);gauge(d,103,112,65,units(speedKmh()));
- center(d,live()?"LIVE PHONE GPS":freshFix(gps.valid,millis(),gps.received,GPS_STALE_MS)&&gps.accuracy>GPS_RIDE_ACCURACY_M?"LOW ACCURACY":phoneOnline()?"WAITING FOR GPS":"START PHONE APP",103,183,1,live()?GOOD:WARN);
+ center(d,speedLive()?(gps.reportedSpeed?"GNSS REPORTED SPEED":"POSITION ESTIMATE"):live()?"SPEED UNCERTAIN":freshFix(gps.valid,millis(),gps.received,GPS_STALE_MS)&&gps.accuracy>GPS_RIDE_ACCURACY_M?"LOW ACCURACY":phoneOnline()?"WAITING FOR GPS":"START PHONE APP",103,183,1,live()?GOOD:WARN);
  stat(d,"MAX",String(units(maxKmh),1),speedUnit(),205,35,107,53);
  stat(d,"AVERAGE",String(units(avgKmh()),1),speedUnit(),205,94,107,53);
  stat(d,"DISTANCE",String(units(tripKm),2),distUnit(),205,153,107,55);
- footer(d,"TAP HOME TO RETURN");
+ footer(d,gps.valid?("FIX "+String((millis()-gps.received)/1000)+"s / "+String(gps.accuracy,1)+"m").c_str():"WAIT FOR PHONE GPS");
 }
 template<class D> void timerScreen(D&d){
  header(d,"TIME LAB");button(d,"STOPWATCH",8,34,148,29,!countdown);button(d,"COUNTDOWN",164,34,148,29,countdown);
@@ -254,19 +330,37 @@ template<class D> void mapScreen(D&d){
  footer(d,"NO OFFLINE BASEMAP");
 }
 template<class D> void scanScreen(D&d){
- header(d,"SIGNAL RADAR");button(d,"WI-FI",8,34,95,31,!scanIsBle&&!surveyActive);button(d,"BLE",111,34,95,31,scanIsBle&&!surveyActive);button(d,surveyActive?"STOP":"SURVEY",214,34,98,31,surveyActive);
- label(d,trimText(surveyActive?String("SURVEY ")+surveyCount+"/"+SURVEY_CAP+" / "+scanNote:scanNote,48),10,72,1,scanning()?WARN:th().muted);
- if(scanning()){
-   int angle=(millis()/12)%360;
-   d.drawCircle(160,134,40,th().line);d.drawCircle(160,134,24,th().line);d.drawFastHLine(120,134,80,th().line);d.drawFastVLine(160,94,80,th().line);
-   d.drawLine(160,134,160+cos(angle*DEG_TO_RAD)*40,134+sin(angle*DEG_TO_RAD)*40,th().accent);
- }else if(!netCount)center(d,"NO RESULTS",160,127,2,th().muted);
- else for(int i=0;i<4&&scanPage*4+i<netCount;i++){auto &n=networks[scanPage*4+i];int y=88+i*25;
-   d.fillRoundRect(8,y,304,23,4,th().panel);label(d,trimText(n.name,23),15,y+4,1,th().text);
-   label(d,String(n.rssi)+" dBm",253,y+4,1,n.rssi>-65?GOOD:WARN);
-   label(d,n.address,15,y+14,1,th().muted);}
- footer(d,surveyCount?("JSON "+String(surveyCount)+" via phone").c_str():"");
- if(netCount>4&&!scanning()&&!surveyActive&&!surveyCount){label(d,"< PREV",119,224,1,th().text);label(d,String(scanPage+1)+"/"+String((netCount+3)/4),186,224,1);label(d,"NEXT >",264,224,1,th().text);}
+ header(d,"SIGNAL RADAR");
+ button(d,"WI-FI",8,34,72,31,!viewBle);button(d,"BLE",85,34,72,31,viewBle);button(d,(manualActive||surveyActive||scanning())?"STOP":"START",162,34,72,31,manualActive||surveyActive||scanning());button(d,"SURVEY",239,34,73,31,surveyActive);
+ String note=surveyActive?String("SURVEY ")+surveyCount+"/"+SURVEY_CAP+" / "+surveyDetailCount+" rows":manualActive?String("AUTO ")+(manualBle?"BLE":"WI-FI")+" / "+scanNote:scanNote;
+ label(d,trimText(note,49),10,72,1,scanning()?WARN:th().muted);
+ int count=resultCount();
+ if(!count)center(d,scanning()?"SCANNING...":"NO RESULTS",160,127,2,th().muted);
+ else for(int i=0;i<4&&scanPage*4+i<count;i++){auto &n=results()[scanPage*4+i];int y=87+i*30;
+   d.fillRoundRect(8,y,304,27,4,th().panel);label(d,trimText(n.name,29),15,y+3,1,th().text);
+   label(d,String(n.rssi)+" dBm",248,y+3,1,n.rssi>-65?GOOD:WARN);
+   label(d,n.ble?String("BLE / ")+(n.connectable?"connectable":"advert only"):String("CH ")+n.channel+" / "+authLabel(n.auth),15,y+15,1,th().muted);label(d,">",298,y+15,1,th().accent);}
+ footer(d,surveyDetailCount?("JSON "+String(surveyDetailCount)+" rows").c_str():"TAP ROW FOR DETAILS");
+ if(count>4){d.fillRect(110,216,210,24,th().panel);label(d,"< PREV",119,224,1,th().text);label(d,String(scanPage+1)+"/"+String((count+3)/4),186,224,1);label(d,"NEXT >",264,224,1,th().text);}
+}
+template<class D> void radioDetail(D&d){
+ header(d,"RADIO DETAILS");auto &n=selectedRadio;card(d,8,35,304,174);
+ label(d,n.ble?"BLE ADVERTISEMENT":"WI-FI ACCESS POINT",16,45,1,th().accent);
+ label(d,trimText(n.name,28),16,60,2,th().text);
+ label(d,"SIGNAL",16,87,1);label(d,String(n.rssi)+" dBm",147,83,2,th().text);
+ if(n.ble){
+   label(d,"CONNECTABLE",16,112,1);label(d,n.connectable?"Yes":"No",147,112,1,th().text);
+   label(d,"SERVICE COUNT",16,130,1);label(d,String(n.services),147,130,1,th().text);
+   label(d,"APPEARANCE",16,148,1);label(d,n.hasAppearance?String(n.appearance):"Not advertised",147,148,1,th().text);
+   label(d,"TX POWER",16,166,1);label(d,n.hasTxPower?String(n.txPower)+" dBm":"Not advertised",147,166,1,th().text);
+   label(d,"Security not verifiable from advert",16,190,1,WARN);
+ }else{
+   label(d,"CHANNEL / BAND",16,112,1);label(d,String(n.channel)+" / 2.4 GHz",147,112,1,th().text);
+   label(d,"SECURITY",16,133,1);label(d,authLabel(n.auth),147,133,1,th().text);
+   label(d,securityNote(n.auth),16,159,1,WARN);
+   label(d,"No packets or credentials collected",16,190,1,th().muted);
+ }
+ d.fillRect(0,215,320,25,th().panel);label(d,"< RESULTS",9,223,1,th().text);label(d,"PASSIVE METADATA",155,223,1);
 }
 template<class D> void settings(D&d){
  header(d,"SETTINGS");
@@ -279,16 +373,17 @@ template<class D> void settings(D&d){
 }
 template<class D> void about(D&d){
  header(d,"ABOUT");emblem(d,160,72,29,th().accent);center(d,"SPIDEY OS",160,106,4);
- center(d,"V2.1 / CYD EDITION",160,139,2,th().accent);
+ center(d,"V2.2 / CYD EDITION",160,139,2,th().accent);
  center(d,"Created by Noorzzz / Hiddie",160,166,2);
  center(d,"ESP32  |  ILI9341  |  320 x 240",160,189,1,th().muted);footer(d,"");
 }
+template<class D> void surveyConfirm(D&d){header(d,"NEW SURVEY");center(d,"Replace saved survey?",160,67,4);center(d,"Export current JSON before replacing.",160,113,1,WARN);button(d,"CANCEL",12,155,143,42);button(d,"START NEW",165,155,143,42,true);footer(d,"");}
 template<class D> void confirm(D&d){
  header(d,confirmReset?"RESET RIDE":"RESTART");center(d,confirmReset?"Reset current ride?":"Restart SPIDEY OS?",160,73,4);center(d,confirmReset?"The SD log will be kept.":"Current ride and timer state will reset.",160,122,1,th().muted);
  button(d,"CANCEL",12,155,143,42);button(d,confirmReset?"RESET":"REBOOT",165,155,143,42,true);footer(d,"");
 }
 template<class D> void drawScreen(D&d){
- switch(screen){case HOME:home(d);break;case SPEED:speedScreen(d);break;case TIMER:timerScreen(d);break;case MAP:mapScreen(d);break;case SCANNER:scanScreen(d);break;case SETTINGS:settings(d);break;case ABOUT:about(d);break;case CONFIRM:confirm(d);break;}
+ switch(screen){case HOME:home(d);break;case SPEED:speedScreen(d);break;case TIMER:timerScreen(d);break;case MAP:mapScreen(d);break;case SCANNER:scanScreen(d);break;case SETTINGS:settings(d);break;case ABOUT:about(d);break;case CONFIRM:confirm(d);break;case RADIO_DETAIL:radioDetail(d);break;case SURVEY_CONFIRM:surveyConfirm(d);break;}
 }
 void render(){if(spriteReady){frame.resetViewport();frame.fillSprite(th().bg);drawScreen(frame);frame.pushSprite(0,0);}else{tft.resetViewport();drawScreen(tft);}dirty=false;lastRender=millis();}
 void bootStage(const char* msg,int pct){
@@ -300,13 +395,13 @@ void bootAnimation(){
  tft.fillScreen(th().bg);
  for(int i=1;i<=24;i+=animations?1:24){tft.fillRect(75,5,170,108,th().bg);tft.drawCircle(160,58,42,th().line);tft.drawCircle(160,58,49,th().line);emblem(tft,160,58,16+i,th().accent);if(animations)delay(22);}
  emblem(tft,160,58,40,th().accent);
- center(tft,"SPIDEY OS",160,114,4);center(tft,"CYD EDITION / V2.1",160,143,1,th().muted);
+ center(tft,"SPIDEY OS",160,114,4);center(tft,"CYD EDITION / V2.2",160,143,1,th().muted);
  bootStage("Display online",10);
 }
 void go(Screen next){screen=next;dirty=true;}
 void touchTask(){
  int x=0,y=0;bool down=touch.point(x,y);if(!down){pressed=false;return;}if(pressed)return;pressed=true;
- if(screen!=HOME&&y>=215&&x<110){go(HOME);return;}
+ if(screen!=HOME&&y>=215&&x<110){go(screen==RADIO_DETAIL||screen==SURVEY_CONFIRM?SCANNER:HOME);return;}
  switch(screen){
  case HOME:if(y>=48&&y<210){int row=(y-48)/54;if(row<3){Screen scenes[]={SPEED,TIMER,MAP,SCANNER,SETTINGS,ABOUT};go(scenes[row*2+(x>=160)]);}}break;
  case TIMER:
@@ -314,7 +409,11 @@ void touchTask(){
    else if(y>=154&&y<185){if(x<110)timerToggle();else if(x<210)resetTimer();else if(countdown){if(!swRunning){timerDuration=min(timerDuration+60000UL,99UL*60000);resetTimer();}}else if(swRunning){laps++;lapMs=elapsed();dirty=true;}}
    else if(countdown&&y>=187&&y<211&&x<110&&!swRunning){timerDuration=max(60000UL,timerDuration-60000UL);resetTimer();}
    break;
- case SCANNER:if(y>=34&&y<65){if(x>=210){if(surveyActive)stopSurvey();else startSurvey();}else if(!surveyActive)startScan(x>=107);}else if(y>=215&&netCount>4&&!scanning()&&!surveyActive&&!surveyCount){if(x<230)scanPage=max(0,scanPage-1);else scanPage=min((netCount-1)/4,scanPage+1);dirty=true;}break;
+ case SCANNER:
+   if(y>=34&&y<65){if(x<160){viewBle=x>=83;scanPage=0;dirty=true;}else if(x<237){if(surveyActive||manualActive||scanning())stopSurvey();else startManual(viewBle);}else if(!surveyActive&&!manualActive&&!scanning()){if(surveyCount)go(SURVEY_CONFIRM);else startSurvey();}}
+   else if(y>=87&&y<207){int row=(y-87)/30,index=scanPage*4+row;if(index<resultCount()){selectedRadio=results()[index];go(RADIO_DETAIL);}}
+   else if(y>=215&&resultCount()>4){if(x<230)scanPage=max(0,scanPage-1);else scanPage=min((resultCount()-1)/4,scanPage+1);dirty=true;}break;
+ case SURVEY_CONFIRM:if(y>=155&&y<198){if(x>=160)startSurvey();go(SCANNER);}break;
  case SETTINGS:
    if(y>=50&&y<92){themeIndex=constrain((x-8)/78,0,3);saveSettings();}
    else if(y>=99&&y<133){if(x<160)miles=!miles;else animations=!animations;saveSettings();}
@@ -328,13 +427,13 @@ void reply(int code,const char* body){http.send(code,"application/json",body);}
 void gpsPost(){
  if(!http.hasArg("plain")||http.arg("plain").length()>1024){reply(400,"{\"ok\":false,\"error\":\"missing or oversized JSON\"}");return;}
  JsonDocument d;if(deserializeJson(d,http.arg("plain"))){reply(400,"{\"ok\":false,\"error\":\"invalid JSON\"}");return;}
- markPhone();phoneGpsOn=true;
- if(!acceptFix(d)){reply(422,"{\"ok\":false,\"error\":\"invalid coordinates or GPS accuracy > 100 m\"}");return;}
- reply(200,"{\"ok\":true}");
+ updatePhone(d);phoneGpsOn=true;
+ if(!acceptFix(d)){fixesRejected++;reply(422,"{\"ok\":false,\"error\":\"invalid, stale or duplicate GPS fix\"}");return;}
+ fixesReceived++;reply(200,"{\"ok\":true}");
 }
 void statusGet(){
- JsonDocument d;d["version"]="2.1";d["gps"]=live();d["gps_state"]=gpsState();d["gps_age_ms"]=gps.valid?millis()-gps.received:0;
- d["phone_online"]=phoneOnline();d["phone_connected"]=WiFi.softAPgetStationNum()>0;d["phone_gps_on"]=phoneGpsOn&&phoneOnline();d["internet_known"]=internetKnown&&phoneOnline();d["phone_internet"]=phoneInternet&&phoneOnline();d["survey_active"]=surveyActive;d["survey_count"]=surveyCount;d["embedded_ui"]=true;d["display_width"]=tft.width();d["display_height"]=tft.height();d["has_fix"]=gps.valid;d["speed_kmh"]=speedKmh();d["lat"]=gps.lat;d["lon"]=gps.lon;d["accuracy"]=gps.accuracy;
+ JsonDocument d;d["version"]="2.2";d["gps"]=live();d["gps_state"]=gpsState();d["gps_age_ms"]=gps.valid?millis()-gps.received:0;d["speed_valid"]=speedLive();d["raw_speed_kmh"]=gps.rawSpeed*3.6;d["speed_accuracy"]=gps.speedAccuracy;d["speed_source"]=gps.reportedSpeed?"gnss":"position";d["fixes_received"]=fixesReceived;d["fixes_rejected"]=fixesRejected;d["provider_state"]=providerState;d["satellites"]=satellites;
+ d["phone_online"]=phoneOnline();d["phone_connected"]=WiFi.softAPgetStationNum()>0;d["phone_gps_on"]=phoneGpsOn&&phoneOnline();d["internet_known"]=internetKnown&&phoneOnline();d["phone_internet"]=phoneInternet&&phoneOnline();d["survey_active"]=surveyActive;d["survey_count"]=surveyCount;d["survey_detail_count"]=surveyDetailCount;d["survey_detail_dropped"]=surveyDetailsDropped;d["manual_active"]=manualActive;d["embedded_ui"]=true;d["display_width"]=tft.width();d["display_height"]=tft.height();d["has_fix"]=gps.valid;d["speed_kmh"]=speedKmh();d["lat"]=gps.lat;d["lon"]=gps.lon;d["accuracy"]=gps.accuracy;
  d["trip_km"]=tripKm;d["max_kmh"]=maxKmh;d["avg_kmh"]=avgKmh();d["trip_ms"]=millis()-tripStart;
  d["sd"]=sdReady;d["fs"]=fsReady;d["ap"]=apReady;d["ble"]=bleReady;d["clients"]=WiFi.softAPgetStationNum();d["heap"]=ESP.getFreeHeap();d["theme"]=themeIndex;d["miles"]=miles;d["motion"]=animations;
  d["timer_ms"]=timerValue();d["timer_running"]=swRunning;d["countdown"]=countdown;d["timer_duration"]=timerDuration;d["laps"]=laps;d["lap_ms"]=lapMs;
@@ -342,16 +441,33 @@ void statusGet(){
 }
 void phonePost(){
  JsonDocument d;if(!http.hasArg("plain")||http.arg("plain").length()>512||deserializeJson(d,http.arg("plain"))){reply(400,"{\"error\":\"invalid heartbeat\"}");return;}
- markPhone();phoneGpsOn=d["gps_on"]|false;internetKnown=d["internet"].is<bool>();phoneInternet=d["internet"]|false;
+ updatePhone(d);
  reply(200,"{\"ok\":true}");
 }
+void observationJson(JsonObject o,const RadioObservation& n){
+ o["name"]=n.name;o["rssi"]=n.rssi;o["kind"]=n.ble?"ble":"wifi";
+ if(n.ble){o["address"]="BLE advert";o["connectable"]=n.connectable;o["service_count"]=n.services;if(n.hasAppearance)o["appearance"]=n.appearance;if(n.hasTxPower)o["tx_power_dbm"]=n.txPower;o["security"]="Unknown from advertisement";}
+ else{o["address"]=String("CH ")+n.channel;o["channel"]=n.channel;o["security"]=authLabel(n.auth);o["security_note"]=securityNote(n.auth);}
+}
+// Stream each small JSON object rather than allocating a large document in ESP32 RAM.
 void surveyGet(){
- JsonDocument d;d["schema"]="spidey.radio-survey.v1";d["active"]=surveyActive;d["count"]=surveyCount;d["capacity"]=SURVEY_CAP;d["scope"]="passive 2.4 GHz Wi-Fi and BLE; aggregate metadata only";
- JsonArray samples=d["samples"].to<JsonArray>();for(unsigned i=0;i<surveyCount;i++){const auto& v=surveySamples[i];JsonObject o=samples.add<JsonObject>();o["elapsed_ms"]=v.elapsed_ms;o["kind"]=v.ble?"ble":"wifi";o["ok"]=v.ok;o["observations"]=v.count;if(v.count){o["average_dbm"]=v.average_dbm;o["peak_dbm"]=v.peak_dbm;}if(!v.ble){JsonArray chans=o["channels_1_to_14"].to<JsonArray>();for(int c=0;c<14;c++)chans.add(v.channels[c]);}}
- String out;serializeJson(d,out);http.send(200,"application/json",out);
+ http.setContentLength(CONTENT_LENGTH_UNKNOWN);http.send(200,"application/json","");
+ String head=String("{\"schema\":\"spidey.radio-survey.v2\",\"active\":")+(surveyActive?"true":"false")+",\"count\":"+surveyCount+",\"capacity\":"+SURVEY_CAP+",\"detail_count\":"+surveyDetailCount+",\"detail_capacity\":"+SURVEY_DETAIL_CAP+",\"detail_dropped\":"+surveyDetailsDropped+",\"samples\":[";
+ http.sendContent(head);
+ for(unsigned i=0;i<surveyCount;i++){const auto& v=surveySamples[i];JsonDocument d;JsonObject o=d.to<JsonObject>();o["elapsed_ms"]=v.elapsed_ms;o["kind"]=v.ble?"ble":"wifi";o["ok"]=v.ok;o["observations"]=v.count;if(v.count){o["average_dbm"]=v.average_dbm;o["peak_dbm"]=v.peak_dbm;}if(!v.ble){JsonArray chans=o["channels_1_to_14"].to<JsonArray>();for(int c=0;c<14;c++)chans.add(v.channels[c]);}String part;if(i)part=",";serializeJson(d,part);http.sendContent(part);}
+ http.sendContent("],\"observed_devices\":[");
+ for(unsigned i=0;i<surveyDetailCount;i++){JsonDocument d;JsonObject o=d.to<JsonObject>();o["sample"]=surveyDetails[i].sample;observationJson(o,surveyDetails[i].radio);String part;if(i)part=",";serializeJson(d,part);http.sendContent(part);}
+ http.sendContent("],\"scope\":\"passive advertisement metadata; no hardware identifiers, payloads or location association\"}");http.sendContent("");
 }
 void routeGet(){JsonDocument d;JsonArray arr=d["points"].to<JsonArray>();for(int i=0;i<routeCount;i++){auto p=pointAt(i);JsonArray row=arr.add<JsonArray>();row.add(p.lat);row.add(p.lon);}String s;serializeJson(d,s);http.send(200,"application/json",s);}
-void scanGet(){JsonDocument d;d["scanning"]=scanning();d["kind"]=scanIsBle?"ble":"wifi";d["message"]=scanNote;JsonArray rows=d["networks"].to<JsonArray>();for(int i=0;i<netCount;i++){auto n=rows.add<JsonObject>();n["name"]=networks[i].name;n["address"]=networks[i].address;n["rssi"]=networks[i].rssi;}String s;serializeJson(d,s);http.send(200,"application/json",s);}
+void scanGet(){
+ JsonDocument d;d["scanning"]=scanning();d["kind"]=scanIsBle?"ble":"wifi";d["message"]=scanNote;d["manual_active"]=manualActive;d["survey_active"]=surveyActive;
+ auto wifi=d["wifi"].to<JsonArray>();auto ble=d["ble"].to<JsonArray>();
+ for(int i=0;i<wifiCount;i++)observationJson(wifi.add<JsonObject>(),wifiResults[i]);
+ for(int i=0;i<bleCount;i++)observationJson(ble.add<JsonObject>(),bleResults[i]);
+ JsonArray chans=d["channels"].to<JsonArray>();for(int i=0;i<14;i++)chans.add(latestWifiChannels[i]);
+ String s;serializeJson(d,s);http.send(200,"application/json",s);
+}
 void controlPost(){
  JsonDocument d;if(deserializeJson(d,http.arg("plain"))){reply(400,"{\"error\":\"invalid JSON\"}");return;}String action=d["action"]|"";
  if(action=="reset_trip")resetTrip();else if(action=="timer_toggle")timerToggle();else if(action=="timer_reset")resetTimer();else if(action=="timer_mode"){countdown=d["countdown"]|false;resetTimer();}
@@ -360,6 +476,8 @@ void controlPost(){
  else if(action=="theme"){themeIndex=constrain(d["index"]|0,0,3);saveSettings();}
  else if(action=="units"){miles=d["miles"]|false;saveSettings();}
  else if(action=="motion"){animations=d["enabled"]|true;saveSettings();}
+ else if(action=="scan_start"){if(!startManual(String(d["kind"]|"wifi")=="ble")){reply(409,"{\"error\":\"scan busy\"}");return;}}
+ else if(action=="scan_stop"){stopSurvey();}
  else if(action=="survey_start"){if(!startSurvey()){reply(409,"{\"error\":\"scan busy\"}");return;}}
  else if(action=="survey_stop"){stopSurvey();}
  else if(action=="reboot"){rebootPending=true;rebootAt=millis();}
@@ -379,7 +497,7 @@ void setup(){
  http.on("/",HTTP_GET,[]{http.sendHeader("Content-Encoding","gzip");http.sendHeader("Cache-Control","no-store");http.send_P(200,PSTR("text/html; charset=utf-8"),reinterpret_cast<const char*>(COMPANION_HTML_GZ),COMPANION_HTML_GZ_LEN);});
  http.on("/api/phone",HTTP_POST,phonePost);http.on("/api/survey",HTTP_GET,surveyGet);
  http.on("/api/gps",HTTP_POST,gpsPost);http.on("/api/status",HTTP_GET,statusGet);http.on("/api/route",HTTP_GET,routeGet);
- http.on("/api/scan",HTTP_GET,scanGet);http.on("/api/scan",HTTP_POST,[]{if(startScan(http.arg("kind")=="ble"))reply(202,"{\"scan\":\"started\"}");else reply(409,"{\"error\":\"scan busy or unavailable\"}");});
+ http.on("/api/scan",HTTP_GET,scanGet);http.on("/api/scan",HTTP_POST,[]{if(startManual(http.arg("kind")=="ble"))reply(202,"{\"scan\":\"started\"}");else reply(409,"{\"error\":\"scan busy or unavailable\"}");});
  http.on("/api/control",HTTP_POST,controlPost);
  http.on("/api/tracks.csv",HTTP_GET,[]{if(!sdReady||!SD.exists("/tracks.csv")){http.send(404,"text/plain","No SD route log");return;}File f=SD.open("/tracks.csv");http.sendHeader("Content-Disposition","attachment; filename=tracks.csv");http.streamFile(f,"text/csv");f.close();});
  http.begin();bootStage("Local API running",82);

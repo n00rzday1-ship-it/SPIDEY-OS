@@ -12,3 +12,16 @@ struct SurveySample {
 };
 constexpr unsigned SURVEY_CAP=120;
 inline int16_t boundedRssi(int value){return value < -127 ? -127 : value > 0 ? 0 : value;}
+
+// Bounded per-observation inventory of public advertisement metadata.
+// No MAC addresses, payloads, location association, or cross-session identifiers.
+constexpr unsigned SURVEY_DETAIL_CAP=240;
+struct RadioObservation {
+  char name[33];
+  int8_t rssi;
+  uint8_t channel, auth, services;
+  uint16_t appearance;
+  int8_t txPower;
+  bool ble, connectable, hasAppearance, hasTxPower;
+};
+struct SurveyDetail { RadioObservation radio; uint8_t sample; };

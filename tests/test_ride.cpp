@@ -2,7 +2,20 @@
 #include "../include/ride.h"
 #include "../include/survey.h"
 int main() {
- assert(SURVEY_CAP==120);
+ assert(SURVEY_CAP==120&&SURVEY_DETAIL_CAP==240);
+ assert(sizeof(RadioObservation)<=48);
+ auto zero=estimateSpeed(0.2f,0.4f,0,1,5);assert(zero.valid&&zero.reported&&zero.metresPerSecond==0);
+ auto slow=estimateSpeed(1.2f,0.2f,0,1,4);assert(slow.valid&&slow.metresPerSecond>1.1f);
+ auto fast=estimateSpeed(8.5f,0.3f,2,1,4);assert(fast.valid&&fast.metresPerSecond==8.5f);
+ assert(!estimateSpeed(55,1,2,1,4).valid);
+ assert(!estimateSpeed(1,8,2,2,8).valid);
+ assert(!estimateSpeed(-1,NAN,2,3,10).valid);
+ auto derived=estimateSpeed(-1,NAN,15,3,4);assert(derived.valid&&!derived.reported&&derived.metresPerSecond==5);
+ assert(smoothSpeed(10,0,1,true)==0);
+ assert(smoothSpeed(0,10,1,true)>6&&smoothSpeed(0,10,1,true)<8);
+ assert(smoothSpeed(10,2,20,true)==2);
+ assert(!newFixStamp(100,100,true)&&!newFixStamp(100,90,true));
+ assert(newFixStamp(100,101,true)&&newFixStamp(100,90,false));
  assert(boundedRssi(-200)==-127);
  assert(boundedRssi(-42)==-42);
  assert(boundedRssi(12)==0);
