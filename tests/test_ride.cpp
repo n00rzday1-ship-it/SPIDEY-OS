@@ -1,6 +1,11 @@
 #include <cassert>
 #include "../include/ride.h"
+#include "../include/survey.h"
 int main() {
+ assert(SURVEY_CAP==120);
+ assert(boundedRssi(-200)==-127);
+ assert(boundedRssi(-42)==-42);
+ assert(boundedRssi(12)==0);
  assert(distanceM(0,0,0,0)==0);
  assert(fabs(distanceM(0,0,0,1)-111194.9266)<1);
  assert(distanceM(0,179.9,0,-179.9)<23000);

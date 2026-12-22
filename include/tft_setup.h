@@ -8,7 +8,7 @@
 #define TFT_DC 2
 #define TFT_RST -1
 #define TFT_BL 21
-#define SPI_FREQUENCY 40000000
+#define SPI_FREQUENCY 27000000
 #define SPI_READ_FREQUENCY 16000000
 #define TOUCH_CS 33
 #define TOUCH_IRQ 36

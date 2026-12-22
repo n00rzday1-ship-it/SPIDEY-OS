@@ -53,9 +53,9 @@ with sync_playwright() as p:
     assert not errors,errors
     ctx.close()
     # Verify actual device API path uses the server responses, not demo telemetry.
-    ctx=browser.new_context(viewport={"width":1200,"height":900})
+    ctx=browser.new_context(viewport={"width":1200,"height":900},accept_downloads=True)
     page=ctx.new_page();errors=[];page.on("pageerror",lambda exc:errors.append(str(exc)))
-    state={"speed_kmh":18.5,"gps":True,"has_fix":True,"lat":12.97,"lon":77.59,"accuracy":4,"trip_km":1.25,"max_kmh":22,"avg_kmh":16,"trip_ms":280000,"sd":True,"ap":True,"ble":True,"timer_ms":0,"timer_running":False,"timer_duration":300000,"countdown":False,"laps":0}
+    state={"speed_kmh":18.5,"gps":True,"has_fix":True,"lat":12.97,"lon":77.59,"accuracy":4,"trip_km":1.25,"max_kmh":22,"avg_kmh":16,"trip_ms":280000,"sd":True,"ap":True,"ble":True,"timer_ms":0,"timer_running":False,"timer_duration":300000,"countdown":False,"laps":0,"gps_state":"live","phone_connected":True,"phone_online":True,"internet_known":True,"phone_internet":False,"clients":1,"survey_active":False,"survey_count":0}
     commands=[]
     def handler(r):
         url=r.request.url
@@ -65,8 +65,13 @@ with sync_playwright() as p:
         elif "/api/scan" in url:
             if r.request.method=="POST":commands.append("scan")
             r.fulfill(json={"scanning":False,"kind":"wifi","message":"1 access point","networks":[{"name":"Test AP","address":"00:11:22:33:44:55","rssi":-47}]})
+        elif url.endswith("/api/phone"):r.fulfill(json={"ok":True})
+        elif url.endswith("/api/survey"):r.fulfill(json={"schema":"spidey.radio-survey.v1","count":1,"active":False,"samples":[{"kind":"wifi","observations":3,"average_dbm":-60}]})
         elif url.endswith("/api/control"):
-            commands.append(json.loads(r.request.post_data or "{}"))
+            cmd=json.loads(r.request.post_data or "{}")
+            commands.append(cmd)
+            if cmd["action"]=="survey_start":state.update(survey_active=True,survey_count=1)
+            if cmd["action"]=="survey_stop":state.update(survey_active=False)
             r.fulfill(json={"ok":True})
         else:r.fulfill(status=404,body="")
     page.route("http://spidey.test/**",handler)
@@ -76,6 +81,20 @@ with sync_playwright() as p:
     assert page.locator("[data-bind=distance]").first.inner_text()=="1.25 km"
     page.locator("[data-view=scanner]").click();page.locator("[data-action=wifi-scan]").click();page.wait_for_timeout(1400)
     assert "Test AP" in page.locator("#networks").inner_text()
+    page.locator("[data-action=survey-start]").click()
+    page.wait_for_function("document.querySelector('[data-bind=surveyState]').textContent === 'Recording'")
+    page.locator("[data-action=survey-stop]").click()
+    page.wait_for_function("document.querySelector('[data-bind=surveyState]').textContent === 'Stopped'")
+    with page.expect_download() as saved:page.locator("[data-action=survey-export]").click()
+    assert saved.value.suggested_filename=="spidey-survey.json"
+    assert json.loads(Path(saved.value.path()).read_text())["samples"][0]["observations"]==3
+    state.update(gps=False,gps_state="low_accuracy",accuracy=50)
+    page.wait_for_function("document.querySelector('[data-bind=gpsStatus]').textContent === 'Low GPS accuracy'")
+    page.locator("[data-view=settings]").click()
+    assert page.locator("[data-bind=phoneLink]").first.inner_text()=="Online"
+    assert page.locator("[data-bind=phoneInternet]").first.inner_text()=="Offline"
+    state.update(gps=True,gps_state="live",accuracy=4)
+
     page.locator("[data-view=timer]").click();page.locator("#view-timer [data-action=timer-toggle]").click();page.wait_for_timeout(500)
     assert {"action":"timer_toggle"} in commands
     assert "scan" in commands
@@ -96,5 +115,28 @@ with sync_playwright() as p:
     page.locator("#view-overview [data-action=gps]").click()
     assert page.locator("#view-overview [data-action=gps]").inner_text().strip()=="Start GPS"
     assert not errors,errors
-    print("Browser demo, mocked device API, and mocked phone GPS tests passed.")
+    ctx.close()
+    # Mock the native JavaScript interface to verify the bundled UI's protocol and export.
+    ctx=browser.new_context(viewport={"width":390,"height":844})
+    page=ctx.new_page();errors=[];page.on("pageerror",lambda exc:errors.append(str(exc)))
+    page.add_init_script("""
+    window.nativeCalls=[];let enabled=false;
+    const status={speed_kmh:0,gps:false,gps_state:'gps_off',has_fix:false,trip_km:0,max_kmh:0,avg_kmh:0,phone_online:true,phone_connected:true,internet_known:true,phone_internet:false,survey_count:1,survey_active:false};
+    window.SpideyAndroid={
+      request(id,path,method,body){window.nativeCalls.push([path,method,body]);let data=path==='/api/status'?status:path==='/api/route'?{points:[]}:path==='/api/survey'?{count:1,samples:[{kind:'ble',observations:2}]}:{networks:[],scanning:false};setTimeout(()=>window.__nativeReply(id,JSON.stringify({status:200,body:JSON.stringify(data)})),15)},
+      gpsEnabled(){return enabled},startGps(){enabled=true;status.gps_state='waiting'},stopGps(){enabled=false},saveFile(name,mime,data){window.savedNative={name,mime,data}},openExternal(){}
+    };
+    """)
+    page.goto((root/"data/index.html").as_uri())
+    page.locator("#skipBoot").click()
+    page.wait_for_function("document.querySelector('[data-bind=connection]').textContent === 'Device online'")
+    page.locator("#view-overview [data-action=gps]").click()
+    assert "Stop GPS" in page.locator("#view-overview [data-action=gps]").inner_text()
+    page.locator("[data-view=scanner]").click()
+    page.locator("[data-action=survey-export]").click()
+    page.wait_for_function("window.savedNative?.name === 'spidey-survey.json'")
+    assert page.evaluate("JSON.parse(window.savedNative.data).samples[0].observations")==2
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert not errors, errors
+    print("Browser demo, device API, survey export, phone GPS and mocked Android bridge tests passed.")
     browser.close()

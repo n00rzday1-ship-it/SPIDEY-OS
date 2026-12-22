@@ -1,0 +1,17 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'io.spidey.ride'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'io.spidey.ride'
+        minSdk 23
+        targetSdk 34
+        versionCode 21
+        versionName '2.1'
+    }
+    sourceSets { main { assets.srcDirs = ['../../data'] } }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

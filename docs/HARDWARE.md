@@ -1,4 +1,4 @@
-# Hardware notes — SPIDEY OS V2
+# Hardware notes — SPIDEY OS V2.1
 
 Common ESP32-2432S028 ILI9341 variant: TFT SCLK14 MOSI13 MISO12 CS15 DC2 BL21; XPT2046 CLK25 MOSI32 MISO39 CS33 IRQ36; SD CLK18 MOSI23 MISO19 CS5. Confirm your actual PCB revision and LCD controller. This is not a universal CYD build.
 
@@ -13,9 +13,13 @@ The ESP32 board has no GNSS receiver. Actual GPS must be forwarded from a phone/
 - Verify exact display controller, backlight and rotation.
 - Confirm every touch target and adjust raw calibration/axis settings as needed.
 - Insert known-good FAT32 SD; confirm a CSV record and download after a real GPS fix.
-- Connect Wi-Fi AP; open companion after LittleFS upload; test GPS POST with actual phone.
+- Connect Wi-Fi AP; open embedded companion after firmware upload; test GPS POST with actual phone.
 - Walk a short route; verify speed, stale-fix handling, distance, route trace and logging.
 - Scan Wi-Fi, then BLE; confirm real observed names and RSSI.
 - Test timer, pause, reset, countdown and laps; all seven tabs and four themes.
 - Restart; verify theme persists and the boot animation returns.
 - Inspect heap and long-running stability; confirm TFT rendering is legible.
+- Confirm no residual pixels in the rightmost 80 columns when changing every screen and theme.
+- Confirm Android companion detects the local Wi-Fi with mobile data on/off; heartbeat goes offline after 12 seconds without the app.
+- Start GPS outside, test 35 m quality threshold, stale fix and return-to-app behavior.
+- Start, stop and export a survey; inspect counts and channel histogram, ensure export has no identifiers or locations.
