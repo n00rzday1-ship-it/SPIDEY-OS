@@ -22,33 +22,19 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class MainActivity extends Activity {
-    private static final String HOST="http://192.168.4.1";
-    private static final int LOCATION_PERMISSION=41, SAVE_DOCUMENT=42;
-    private static final int MAX_BODY=4*1024*1024;
+    private static final int LOCATION_PERMISSION=41, SAVE_DOCUMENT=42, NOTIFY_PERMISSION=43;
+    private static final int MAX_BODY=LocalLink.MAX_BODY;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService telemetry=Executors.newSingleThreadExecutor(),
-            requests=new ThreadPoolExecutor(2,2,0L,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(12));
+            requests=new ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(8));
     private final AtomicBoolean sending=new AtomicBoolean();
     private WebView web;
-    private LocationManager locationManager;
-    private ConnectivityManager connectivity;
-    private volatile boolean gpsEnabled=false, visible=false;
-    private volatile Location lastLocation;
-    private volatile long sentAt=0;
+    private LocalLink link;
+    private boolean visible=false;
     private String pendingFile;
-    private final LocationListener listener=new LocationListener(){
-        @Override public void onLocationChanged(Location l){
-            if(l.hasAccuracy() && l.getAccuracy()<=100 && (lastLocation==null ||
-              l.getElapsedRealtimeNanos()>lastLocation.getElapsedRealtimeNanos())) lastLocation=new Location(l);
-        }
-        @Override public void onProviderEnabled(String provider){}
-        @Override public void onProviderDisabled(String provider){}
-        @Override public void onStatusChanged(String provider,int status,Bundle extras){}
-    };
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
-        locationManager=(LocationManager)getSystemService(LOCATION_SERVICE);
-        connectivity=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+        link=new LocalLink(this);
         web=new WebView(this);
         web.setBackgroundColor(0xff0a0d13);
         WebSettings settings=web.getSettings();
@@ -68,94 +54,39 @@ public final class MainActivity extends Activity {
         web.loadUrl("file:///android_asset/index.html");
     }
     @Override protected void onStart(){super.onStart();visible=true;ui.post(tick);}
-    @Override protected void onStop(){visible=false;ui.removeCallbacks(tick);stopLocation();super.onStop();}
-    @Override protected void onDestroy(){ui.removeCallbacksAndMessages(null);stopLocation();requests.shutdownNow();telemetry.shutdownNow();web.removeJavascriptInterface("SpideyAndroid");web.destroy();super.onDestroy();}
+    @Override protected void onStop(){visible=false;ui.removeCallbacks(tick);super.onStop();}
+    @Override protected void onDestroy(){ui.removeCallbacksAndMessages(null);requests.shutdownNow();telemetry.shutdownNow();web.removeJavascriptInterface("SpideyAndroid");web.destroy();super.onDestroy();}
     private void toast(String m){Toast.makeText(this,m,Toast.LENGTH_LONG).show();}
     private boolean allowedLocation(){return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED;}
     private void beginLocation(){
         if(!visible)return;
         if(!allowedLocation()){requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION},LOCATION_PERMISSION);return;}
+        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},NOTIFY_PERMISSION);return;
+        }
+        launchRide();
+    }
+    private void launchRide(){
         try{
-            if(!locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)){
-                toast("Turn on device location and try again.");return;
-            }
-            lastLocation=null;sentAt=0;
-            locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER,1000,0,listener,Looper.getMainLooper());
-            gpsEnabled=true;
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            toast("GPS started. Wait outdoors for a fresh fix.");
-        }catch(Exception e){stopLocation();toast("GPS unavailable: "+e.getMessage());}
+            Intent intent=new Intent(this,RideService.class);
+            if(Build.VERSION.SDK_INT>=26)startForegroundService(intent);else startService(intent);
+            toast("GPS forwarding started. Use Stop GPS or the ride notification to stop.");
+        }catch(Exception e){toast("Could not start GPS: "+e.getMessage());}
     }
-    private void stopLocation(){
-        gpsEnabled=false;lastLocation=null;
-        if(locationManager!=null)try{locationManager.removeUpdates(listener);}catch(SecurityException ignored){}
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-    }
+    private void stopLocation(){stopService(new Intent(this,RideService.class));}
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
         super.onRequestPermissionsResult(code,permissions,results);
         if(code==LOCATION_PERMISSION){if(allowedLocation())beginLocation();else toast("Precise location permission is required for ride GPS.");}
-    }
-    private Network espNetwork() throws IOException {
-        for(Network n:connectivity.getAllNetworks()){
-            NetworkCapabilities cap=connectivity.getNetworkCapabilities(n);
-            LinkProperties link=connectivity.getLinkProperties(n);
-            if(cap==null||link==null||!cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))continue;
-            for(LinkAddress a:link.getLinkAddresses()){
-                if(a.getAddress() instanceof Inet4Address && a.getAddress().getHostAddress().startsWith("192.168.4."))return n;
-            }
-        }
-        throw new IOException("Join SPIDEY_BikeOS Wi-Fi (keep connected without internet).");
-    }
-    private boolean internetAvailable(){
-        for(Network n:connectivity.getAllNetworks()){
-            NetworkCapabilities c=connectivity.getNetworkCapabilities(n);
-            if(c!=null&&c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))return true;
-        }
-        return false;
-    }
-    private JSONObject call(String path,String method,String body) throws Exception{
-        HttpURLConnection connection=(HttpURLConnection)espNetwork().openConnection(new URL(HOST+path));
-        try{
-            connection.setRequestMethod(method);
-            connection.setConnectTimeout(3500);connection.setReadTimeout(4500);
-            connection.setInstanceFollowRedirects(false);
-            if("POST".equals(method)){
-                byte[] bytes=body.getBytes(StandardCharsets.UTF_8);
-                connection.setDoOutput(true);connection.setFixedLengthStreamingMode(bytes.length);
-                connection.setRequestProperty("Content-Type","application/json");
-                try(OutputStream out=connection.getOutputStream()){out.write(bytes);}
-            }
-            int status=connection.getResponseCode();
-            InputStream input=status>=400?connection.getErrorStream():connection.getInputStream();
-            String result="";
-            if(input!=null)try(InputStream in=input;ByteArrayOutputStream out=new ByteArrayOutputStream()){
-                byte[] buffer=new byte[4096];int read;
-                while((read=in.read(buffer))!=-1){if(out.size()+read>MAX_BODY)throw new IOException("Response exceeds 4 MB");out.write(buffer,0,read);}
-                result=new String(out.toByteArray(),StandardCharsets.UTF_8);
-            }
-            JSONObject reply=new JSONObject().put("status",status).put("body",result);
-            if(status>=400){try{reply.put("error",new JSONObject(result).optString("error","HTTP "+status));}catch(Exception ignored){reply.put("error","HTTP "+status);}}
-            return reply;
-        }finally{connection.disconnect();}
+        if(code==NOTIFY_PERMISSION&&allowedLocation())launchRide();
     }
     private final Runnable tick=new Runnable(){
         @Override public void run(){
             if(!visible)return;
-            if(gpsEnabled&&(!allowedLocation()||!locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)))stopLocation();
-            if(sending.compareAndSet(false,true))telemetry.execute(()->{
-                try{
-                    boolean active=gpsEnabled&&visible;
-                    call("/api/phone","POST",new JSONObject().put("gps_on",active).put("internet",internetAvailable()).toString());
-                    Location fix=lastLocation;
-                    if(active&&gpsEnabled&&visible&&fix!=null&&fix.getElapsedRealtimeNanos()!=sentAt &&
-                       SystemClock.elapsedRealtimeNanos()-fix.getElapsedRealtimeNanos()<10_000_000_000L){
-                        JSONObject data=new JSONObject().put("lat",fix.getLatitude()).put("lon",fix.getLongitude()).put("accuracy",fix.getAccuracy())
-                            .put("speed",fix.hasSpeed()?fix.getSpeed():-1).put("altitude",fix.hasAltitude()?fix.getAltitude():0).put("timestamp",fix.getTime());
-                        if(gpsEnabled&&visible&&call("/api/gps","POST",data.toString()).optInt("status")==200)sentAt=fix.getElapsedRealtimeNanos();
-                    }
-                }catch(Exception ignored){}finally{sending.set(false);}
+            if(!RideService.running&&sending.compareAndSet(false,true))telemetry.execute(()->{
+                try{if(!RideService.running)link.call("/api/phone","POST",new JSONObject().put("gps_on",false).put("internet",link.internetAvailable()).put("provider_state","off").toString(),true);}
+                catch(Exception ignored){}finally{sending.set(false);}
             });
-            ui.postDelayed(this,2000);
+            ui.postDelayed(this,2500);
         }
     };
     private boolean permittedPath(String path,String method){
@@ -167,13 +98,13 @@ public final class MainActivity extends Activity {
         ui.post(()->{if(!isFinishing()&&!isDestroyed())web.evaluateJavascript("window.__nativeReply("+JSONObject.quote(id)+","+JSONObject.quote(result.toString())+")",null);});
     }
     private JSONObject error(String message){try{return new JSONObject().put("status",0).put("error",message);}catch(Exception e){return new JSONObject();}}
-    private final class Bridge {
-        @JavascriptInterface public boolean gpsEnabled(){return gpsEnabled;}
+    public final class Bridge {
+        @JavascriptInterface public boolean gpsEnabled(){return RideService.running;}
         @JavascriptInterface public void startGps(){ui.post(()->beginLocation());}
         @JavascriptInterface public void stopGps(){ui.post(()->stopLocation());}
         @JavascriptInterface public void request(String id,String path,String method,String body){
             if(id==null||!id.matches("[0-9]{1,12}")||path==null||!permittedPath(path,method)||body==null||body.length()>2048){if(id!=null)respond(id,error("Invalid request"));return;}
-            try{requests.execute(()->{try{respond(id,call(path,method,body));}catch(Exception e){respond(id,error(e.getMessage()==null?"ESP32 connection failed":e.getMessage()));}});}
+            try{requests.execute(()->{try{respond(id,link.call(path,method,body,false));}catch(Exception e){respond(id,error(e.getMessage()==null?"ESP32 connection failed":e.getMessage()));}});}
             catch(RejectedExecutionException e){respond(id,error("Device is busy"));}
         }
         @JavascriptInterface public void saveFile(String name,String mime,String data){

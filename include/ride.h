@@ -19,3 +19,19 @@ inline bool freshFix(bool valid,uint32_t now,uint32_t received,uint32_t maxAge) 
 inline bool plausibleStep(double metres,double seconds,double minStep) {
   return seconds>0&&seconds<=15&&metres>=minStep&&metres<=fmin(150.0,45.0*seconds);
 }
+
+// GPS-reported speed is preferable to differencing noisy coordinates.
+struct SpeedEstimate { float metresPerSecond; bool valid; bool reported; };
+inline SpeedEstimate estimateSpeed(float reported,float uncertainty,double deltaM,double seconds,double accuracy) {
+  if(isfinite(reported)&&reported>=0&&reported<=35&&(!isfinite(uncertainty)||(uncertainty>=0&&uncertainty<=2.5f)))
+    return {reported<0.35f?0.0f:reported,true,true};
+  if(seconds>=2&&seconds<=10&&deltaM>=fmax(3.0,accuracy*0.7)&&deltaM/seconds<=35)
+    return {float(deltaM/seconds),true,false};
+  return {0,false,false};
+}
+inline float smoothSpeed(float previous,float measured,double seconds,bool previousValid) {
+  if(!previousValid||seconds<=0||seconds>8||measured==0)return measured;
+  double alpha=1-exp(-seconds/0.9);
+  return previous+float(alpha)*(measured-previous);
+}
+inline bool newFixStamp(uint64_t previous,uint64_t next,bool sameSession){return !sameSession||next>previous;}
