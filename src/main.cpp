@@ -36,7 +36,7 @@ const uint16_t GOOD=rgb(61,220,153),WARN=rgb(255,186,72);
 uint8_t themeIndex=0;
 const Theme& th(){return themes[themeIndex];}
 bool miles=false,animations=true,sdReady=false,fsReady=false,apReady=false,bleReady=false,spriteReady=false,preferencesReady=false;
-enum Screen{HOME,SPEED,TIMER,MAP,SCANNER,SETTINGS,SKY,CONFIRM,RADIO_DETAIL,SURVEY_CONFIRM,SKY,SAT_DETAIL};
+enum Screen{HOME,SPEED,TIMER,MAP,SCANNER,SETTINGS,ABOUT,CONFIRM,RADIO_DETAIL,SURVEY_CONFIRM,SKY,SAT_DETAIL};
 Screen screen=HOME;
 bool dirty=true,pressed=false,rebootPending=false,confirmReset=false;
 uint32_t rebootAt=0,lastRender=0;
