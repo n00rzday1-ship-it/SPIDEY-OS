@@ -1,4 +1,4 @@
-# Hardware notes — SPIDEY OS V2.2
+# Hardware notes — SPIDEY OS V2.3
 
 Common ESP32-2432S028 ILI9341 variant: TFT SCLK14 MOSI13 MISO12 CS15 DC2 BL21; XPT2046 CLK25 MOSI32 MISO39 CS33 IRQ36; SD CLK18 MOSI23 MISO19 CS5. Confirm your actual PCB revision and LCD controller. This is not a universal CYD build.
 
@@ -28,3 +28,7 @@ The ESP32 board has no GNSS receiver. Actual GPS must be forwarded from a phone/
 - Test standing still, walking slowly, steady cycling, slowing, avoiding unsafe on-road screen interaction. Compare against a calibrated wheel sensor if available.
 - Repeat with Wi-Fi/BLE scan active; inspect fix age and accepted/rejected GPS fix counters.
 - Stop a sweep mid-scan; verify both cached lists remain accessible; tap details and restart.
+
+- Verify Security Lab is off at startup, then enable it via Settings confirmation. Confirm the TFT home footer and connected companion both reveal the lab.
+- Run self-test, review all six check results and export the JSON from the phone. Inspect the offline exercise labels; verify normal GPS and survey use still works.
+- Disable the lab from either interface; check that both hide the tab, the report API returns 403 and the next enable has no saved results. Reboot and confirm the lab is off.

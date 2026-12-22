@@ -1,7 +1,10 @@
 #include <cassert>
 #include "../include/ride.h"
 #include "../include/survey.h"
+#include "../include/lab.h"
 int main() {
+ assert(labBodyBounds()&&labPositionBounds()&&labStaleFix()&&labReplay()&&labActionList());
+ assert(knownAction("lab_selftest")&&!knownAction("not_a_command"));
  assert(SURVEY_CAP==120&&SURVEY_DETAIL_CAP==240);
  assert(sizeof(RadioObservation)<=48);
  auto zero=estimateSpeed(0.2f,0.4f,0,1,5);assert(zero.valid&&zero.reported&&zero.metresPerSecond==0);
