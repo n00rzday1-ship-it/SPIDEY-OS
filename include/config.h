@@ -12,3 +12,9 @@ static constexpr uint8_t TFT_ROTATION=1;
 static constexpr int SD_CS=5;
 static constexpr int TOUCH_X_MIN=250, TOUCH_X_MAX=3850;
 static constexpr int TOUCH_Y_MIN=250, TOUCH_Y_MAX=3850;
+
+// Verify the calibration and SD wiring on your actual CYD revision.
+#define TOUCH_SWAP_XY 0
+#define TOUCH_INVERT_X 0
+#define TOUCH_INVERT_Y 0
+static constexpr int SD_CLK=18, SD_MISO=19, SD_MOSI=23;

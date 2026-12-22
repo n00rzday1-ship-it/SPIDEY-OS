@@ -1,5 +1,21 @@
-# Hardware notes
+# Hardware notes — SPIDEY OS V2
 
-For common ESP32-2432S028 variants: TFT SCLK14 MOSI13 MISO12 CS15 DC2 BL21; XPT2046 CLK25 MOSI32 MISO39 CS33 IRQ36; SD CS5. Confirm revision pinout and LCD controller before flashing. The current firmware uses TFT_eSPI 2.5.43 with ESP32 Arduino 2.x (PlatformIO espressif32 6.10.0) due to the HSPI_HOST API. XPT2046 uses a separate VSPI bus. Raw touch calibration values are generic and must be calibrated.
+Common ESP32-2432S028 ILI9341 variant: TFT SCLK14 MOSI13 MISO12 CS15 DC2 BL21; XPT2046 CLK25 MOSI32 MISO39 CS33 IRQ36; SD CLK18 MOSI23 MISO19 CS5. Confirm your actual PCB revision and LCD controller. This is not a universal CYD build.
 
-The board has no GNSS receiver; phone GPS must be forwarded. Satellite count cannot be inferred accurately from GPS accuracy. This project is not safety certified.
+TFT uses HSPI; the SD card uses the VSPI bus. The touch controller has its own physical pins and the new small software-SPI driver avoids a VSPI conflict with SD. Touch calibration, axis swap and inversions are configurable in include/config.h (measured raw min/max and TOUCH_SWAP_XY / TOUCH_INVERT_X / TOUCH_INVERT_Y); default values are generic. The SPI touch driver, SD coexistence and panel rendering require a physical-board test before normal use.
+
+TFT_eSPI 2.5.43 uses ESP32 Arduino 2.x (PlatformIO espressif32 6.10.0). The interface attempts a 320x240 8-bit sprite for smoother updates, with direct TFT drawing if allocation fails. BLE and Wi-Fi share one radio; scans are sequential and may temporarily affect link responsiveness.
+
+The ESP32 board has no GNSS receiver. Actual GPS must be forwarded from a phone/external sender. There is no reliable satellite count from accuracy alone. GPS route coordinates stay on the local device; map links open the selected coordinate on an external website only when tapped.
+
+## Physical validation checklist
+
+- Verify exact display controller, backlight and rotation.
+- Confirm every touch target and adjust raw calibration/axis settings as needed.
+- Insert known-good FAT32 SD; confirm a CSV record and download after a real GPS fix.
+- Connect Wi-Fi AP; open companion after LittleFS upload; test GPS POST with actual phone.
+- Walk a short route; verify speed, stale-fix handling, distance, route trace and logging.
+- Scan Wi-Fi, then BLE; confirm real observed names and RSSI.
+- Test timer, pause, reset, countdown and laps; all seven tabs and four themes.
+- Restart; verify theme persists and the boot animation returns.
+- Inspect heap and long-running stability; confirm TFT rendering is legible.
