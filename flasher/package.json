@@ -1,0 +1,8 @@
+{
+  "name": "spidey-os-web-flasher",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "esptool-js": "0.7.1"
+  }
+}
