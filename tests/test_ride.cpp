@@ -1,10 +1,21 @@
 #include <cassert>
 #include "../include/ride.h"
 #include "../include/survey.h"
-#include "../include/lab.h"
+#include "../include/input.h"
+#include "../include/gnss.h"
 int main() {
- assert(labBodyBounds()&&labPositionBounds()&&labStaleFix()&&labReplay()&&labActionList());
- assert(knownAction("lab_selftest")&&!knownAction("not_a_command"));
+ assert(boundedBody(1024,1024)&&!boundedBody(1025,1024)&&!boundedBody(0,1024));
+ assert(knownAction("timer_reset")&&!knownAction("lab_mode")&&!knownAction("unknown"));
+ assert(validFixInput(12,77,4,8000,100)&&!validFixInput(12,77,4,8001,100));
+ assert(validSatellite(1,12,90,45,38,1575.42));
+ assert(!validSatellite(8,1,0,0,20,0)&&!validSatellite(1,0,0,0,20,0));
+ assert(!validSatellite(1,1,361,0,20,0)&&!validSatellite(1,1,0,91,20,0)&&!validSatellite(1,1,NAN,0,20,0));
+ Satellite a={12,1,true,0,0,38,1575.42f},b={12,6,false,90,45,50,0};
+ int x,y;skyXY(a,100,100,60,x,y);assert(x==100&&y==40);
+ skyXY(b,100,100,60,x,y);assert(x==130&&y==100);
+ a.elevation=90;skyXY(a,100,100,60,x,y);assert(x==100&&y==100);
+ assert(!sameSatellite(a,b)&&strongerSatellite(a,b));
+ SkySnapshot sky;sky.valid=true;sky.received=100;assert(sky.fresh(10099)&&!sky.fresh(10100));sky.clear();assert(!sky.fresh(100));
  assert(SURVEY_CAP==120&&SURVEY_DETAIL_CAP==240);
  assert(sizeof(RadioObservation)<=48);
  auto zero=estimateSpeed(0.2f,0.4f,0,1,5);assert(zero.valid&&zero.reported&&zero.metresPerSecond==0);

@@ -1,4 +1,4 @@
-# Hardware notes — SPIDEY OS V2.3
+# Hardware notes — SPIDEY OS V2.4
 
 Common ESP32-2432S028 ILI9341 variant: TFT SCLK14 MOSI13 MISO12 CS15 DC2 BL21; XPT2046 CLK25 MOSI32 MISO39 CS33 IRQ36; SD CLK18 MOSI23 MISO19 CS5. Confirm your actual PCB revision and LCD controller. This is not a universal CYD build.
 
@@ -16,7 +16,7 @@ The ESP32 board has no GNSS receiver. Actual GPS must be forwarded from a phone/
 - Connect Wi-Fi AP; open embedded companion after firmware upload; test GPS POST with actual phone.
 - Walk a short route; verify speed, stale-fix handling, distance, route trace and logging.
 - Scan Wi-Fi, then BLE; confirm real observed names and RSSI.
-- Test timer, pause, reset, countdown and laps; all seven tabs and four themes.
+- Test timer, pause, reset, countdown and laps; all device and companion screens and four themes.
 - Restart; verify theme persists and the boot animation returns.
 - Inspect heap and long-running stability; confirm TFT rendering is legible.
 - Confirm no residual pixels in the rightmost 80 columns when changing every screen and theme.
@@ -29,6 +29,8 @@ The ESP32 board has no GNSS receiver. Actual GPS must be forwarded from a phone/
 - Repeat with Wi-Fi/BLE scan active; inspect fix age and accepted/rejected GPS fix counters.
 - Stop a sweep mid-scan; verify both cached lists remain accessible; tap details and restart.
 
-- Verify Security Lab is off at startup, then enable it via Settings confirmation. Confirm the TFT home footer and connected companion both reveal the lab.
-- Run self-test, review all six check results and export the JSON from the phone. Inspect the offline exercise labels; verify normal GPS and survey use still works.
-- Disable the lab from either interface; check that both hide the tab, the report API returns 403 and the next enable has no saved results. Reboot and confirm the lab is off.
+- Start GPS outside on the updated Android companion. Open SKY VIEW on the CYD and Satellites in the app. Compare counts and C/N0 with the phone's own GNSS diagnostics if available; constellation/SVID and angles must agree.
+- Tap a sky marker and a list row, page through more than four results, and inspect a JSON export. Test no satellites, no location permission, GPS stopped, Wi-Fi lost, and stale readings.
+- Confirm the speedometer stops presenting live speed when GPS is stopped or the phone disconnects. Test restarting GPS without counting the gap as travel.
+- Compare steady cycling and walking against a calibrated wheel sensor; assess accuracy at different GNSS signal quality and while scanning.
+- Verify release checksums and flash manifest before programming; use the exact ILI9341 CYD revision with unchanged partition table.

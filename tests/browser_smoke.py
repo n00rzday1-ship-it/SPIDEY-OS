@@ -15,20 +15,12 @@ with sync_playwright() as p:
     assert page.locator("#view-overview").is_visible()
     assert page.locator("[data-bind=connection]").first.inner_text()=="Demo preview"
     assert page.locator("[data-bind=speed]").first.inner_text()!="—"
-    assert not page.locator("[data-view=lab]").is_visible()
-    page.locator("[data-view=settings]").click()
-    page.locator("[data-action=lab-toggle]").click()
-    page.locator("#confirmOK").click()
-    assert page.locator("[data-view=lab]").is_visible()
-    assert page.locator("#view-lab").is_visible()
-    assert page.locator("[data-action=lab-run]").is_disabled()
-    page.locator("[data-exercise='1']").click()
-    assert "SIMULATED" in page.locator("#labExerciseLog").inner_text()
-    assert "interruptions" in page.locator("#labExerciseLog").inner_text()
-    page.locator("[data-action=lab-disable]").click()
-    assert not page.locator("[data-view=lab]").is_visible()
-    page.locator("[data-view=overview]").click()
     if os.environ.get("SCREENSHOT_DIR"): page.screenshot(path=str(Path(os.environ["SCREENSHOT_DIR"])/"desktop.png"),full_page=True)
+    assert page.locator("[data-view=lab]").count()==0
+    page.locator("[data-view=sky]").click()
+    assert page.locator("#skyState").inner_text()=="DEMO · NO SIGNAL"
+    assert page.locator("#skyDots button").count()==0
+    assert page.locator("[data-action=sky-export]").is_disabled()
     page.locator("[data-view=timer]").click()
     page.locator("#view-timer [data-action=timer-reset]").click()
     page.locator("#view-timer [data-action=timer-toggle]").click()
@@ -79,29 +71,24 @@ with sync_playwright() as p:
     # Verify actual device API path uses the server responses, not demo telemetry.
     ctx=browser.new_context(viewport={"width":1200,"height":900},accept_downloads=True)
     page=ctx.new_page();errors=[];page.on("pageerror",lambda exc:errors.append(str(exc)))
-    state={"speed_kmh":18.5,"gps":True,"has_fix":True,"lat":12.97,"lon":77.59,"accuracy":4,"trip_km":1.25,"max_kmh":22,"avg_kmh":16,"trip_ms":280000,"sd":True,"ap":True,"ble":True,"timer_ms":0,"timer_running":False,"timer_duration":300000,"countdown":False,"laps":0,"gps_state":"live","phone_connected":True,"phone_online":True,"internet_known":True,"phone_internet":False,"clients":1,"survey_active":False,"survey_count":0,"manual_active":False,"speed_valid":True,"speed_source":"gnss","speed_accuracy":0.5,"gps_age_ms":500,"lab_enabled":False}
+    state={"speed_kmh":18.5,"gps":True,"has_fix":True,"lat":12.97,"lon":77.59,"accuracy":4,"trip_km":1.25,"max_kmh":22,"avg_kmh":16,"trip_ms":280000,"sd":True,"ap":True,"ble":True,"timer_ms":0,"timer_running":False,"timer_duration":300000,"countdown":False,"laps":0,"gps_state":"live","phone_connected":True,"phone_online":True,"internet_known":True,"phone_internet":False,"clients":1,"survey_active":False,"survey_count":0,"manual_active":False,"speed_valid":True,"speed_source":"gnss","speed_accuracy":0.5,"gps_age_ms":500}
+    state["gnss_available"]=True
+    sky={"source":"phone_gnss","live":True,"age_ms":200,"total":2,"used":1,"rows":[[1,12,90,50,39.5,True,1575.42],[6,4,270,25,23.2,False,0]]}
     commands=[]
-    lab_report={"schema":"spidey.lab-report.v1","ran":False,"checks":[{"name":"Body size bounds","status":"not_run"}],"findings":[{"name":"HTTP trust boundary","status":"warning","detail":"Local API trusts AP access."}]}
     def handler(r):
         url=r.request.url
         if url.endswith("/index.html"):r.fulfill(status=200,content_type="text/html",body=(root/"data/index.html").read_text())
         elif url.endswith("/api/status"):r.fulfill(json=state)
+        elif url.endswith("/api/gnss"):r.fulfill(json=sky)
         elif url.endswith("/api/route"):r.fulfill(json={"points":[[12.97,77.59],[12.971,77.591]]})
         elif "/api/scan" in url:
             if r.request.method=="POST":commands.append("scan");state.update(manual_active=True)
             r.fulfill(json={"scanning":False,"kind":"wifi","message":"1 access point","manual_active":state["manual_active"],"wifi":[{"name":"Test AP","channel":6,"security":"WPA2","kind":"wifi","rssi":-47}],"ble":[{"name":"Test BLE","kind":"ble","connectable":True,"service_count":2,"rssi":-60}],"channels":[0,0,0,0,0,1,0,0,0,0,0,0,0,0]})
         elif url.endswith("/api/phone"):r.fulfill(json={"ok":True})
         elif url.endswith("/api/survey"):r.fulfill(json={"schema":"spidey.radio-survey.v2","count":1,"active":False,"samples":[{"kind":"wifi","observations":3,"average_dbm":-60}],"observed_devices":[{"name":"Test AP","channel":6,"security":"WPA2","rssi":-47,"sample":0}]})
-        elif url.endswith("/api/lab"):
-            if not state["lab_enabled"]:r.fulfill(status=403,json={"error":"Security Lab is disabled"})
-            else:r.fulfill(json=lab_report)
         elif url.endswith("/api/control"):
             cmd=json.loads(r.request.post_data or "{}")
             commands.append(cmd)
-            if cmd["action"]=="lab_mode":state["lab_enabled"]=cmd["enabled"];lab_report["ran"]=False;lab_report["checks"][0]["status"]="not_run"
-            if cmd["action"]=="lab_selftest":
-                if not state["lab_enabled"]:r.fulfill(status=403,json={"error":"disabled"});return
-                lab_report["ran"]=True;lab_report["checks"][0]["status"]="pass"
             if cmd["action"]=="survey_start":state.update(survey_active=True,survey_count=1,survey_detail_count=1)
             if cmd["action"]=="survey_stop":state.update(survey_active=False)
             if cmd["action"]=="scan_stop":state.update(manual_active=False,survey_active=False)
@@ -112,17 +99,19 @@ with sync_playwright() as p:
     assert page.locator("[data-bind=connection]").first.inner_text()=="Device online"
     assert page.locator("[data-bind=speed]").first.inner_text()=="18.5"
     assert page.locator("[data-bind=distance]").first.inner_text()=="1.25 km"
-    assert not page.locator("[data-view=lab]").is_visible()
-    page.locator("[data-view=settings]").click()
-    page.locator("[data-action=lab-toggle]").click()
-    page.locator("#confirmOK").click()
-    page.locator("[data-view=lab]").wait_for(state="visible")
-    page.locator("[data-action=lab-run]").click()
-    page.wait_for_function("document.querySelector('#labSummary').textContent === '1/1 pass'")
-    with page.expect_download() as downloaded:page.locator("[data-action=lab-export]").click()
-    assert json.loads(Path(downloaded.value.path()).read_text())["checks"][0]["status"]=="pass"
-    page.locator("[data-action=lab-disable]").click()
-    page.locator("[data-view=lab]").wait_for(state="hidden")
+    page.locator("[data-view=sky]").click()
+    page.wait_for_function("document.querySelector('#skyState').textContent === 'LIVE GNSS'")
+    assert page.locator("#satTotal").inner_text()=="2"
+    assert page.locator("#skyDots button").count()==2
+    page.locator("#skyRows button").first.click()
+    assert "GPS" in page.locator("#satTitle").inner_text() and "39.5 dB-Hz" in page.locator("#satFields").inner_text()
+    page.locator("#satClose").click()
+    with page.expect_download() as saved:page.locator("[data-action=sky-export]").click()
+    report=json.loads(Path(saved.value.path()).read_text());assert report["satellites"][0]["svid"]==12
+    sky["live"]=False;state["gnss_available"]=False
+    page.wait_for_function("document.querySelector('#skyState').textContent === 'NO LIVE GNSS'")
+    assert page.locator("#skyDots button").count()==0
+    assert page.locator("[data-action=sky-export]").is_disabled()
     page.locator("[data-view=scanner]").click();page.locator("[data-action=wifi-scan]").click();page.wait_for_function("document.querySelector('#networks').textContent.includes('Test AP')")
     assert "Test AP" in page.locator("#networks").inner_text()
     page.locator("#networks button").first.click()
