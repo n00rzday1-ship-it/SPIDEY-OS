@@ -46,7 +46,7 @@ jobs:
           cp "$B/partitions.bin" dist/partitions.bin
           cp "$B/littlefs.bin" dist/littlefs.bin
           cp "$F/tools/partitions/boot_app0.bin" dist/boot_app0.bin
-          printf '%s\n' 'SPIDEY OS V2.4 CYD - ILI9341' 'Bootloader @ 0x1000' 'Partitions @ 0x8000' 'boot_app0 @ 0xE000' 'Firmware @ 0x10000' 'Optional LittleFS @ 0x1E0000 (UI is embedded in firmware)' '4MB flash. Confirm your actual LCD controller is ILI9341.' > dist/FLASH-README.txt
+          printf '%s\n' 'SPIDEY OS V2.4.1 CYD - ILI9341' 'Bootloader @ 0x1000' 'Partitions @ 0x8000' 'boot_app0 @ 0xE000' 'Firmware @ 0x10000' 'Optional LittleFS @ 0x1E0000 (UI is embedded in firmware)' '4MB flash. Confirm your actual LCD controller is ILI9341.' > dist/FLASH-README.txt
           cd dist && zip -9 ../SPIDEY-OS-cyd_ili9341.zip ./*
       - uses: actions/setup-node@v4
         with:

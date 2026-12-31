@@ -1,10 +1,10 @@
-# SPIDEY OS — V2.4 · Ride Command
+# SPIDEY OS — V2.4.1 · Ride Command
 
 [![Build](https://github.com/n00rzday1-ship-it/SPIDEY-OS/actions/workflows/build.yml/badge.svg)](https://github.com/n00rzday1-ship-it/SPIDEY-OS/actions/workflows/build.yml) · [Latest release](https://github.com/n00rzday1-ship-it/SPIDEY-OS/releases/latest) · [All releases](https://github.com/n00rzday1-ship-it/SPIDEY-OS/releases)
 
 **Created by Noorzzz / Hiddie.** A cycling computer for the ESP32-2432S028 CYD, ILI9341, 320 × 240 landscape.
 
-**[Flash your CYD over USB](https://n00rzday1-ship-it.github.io/SPIDEY-OS/)** · **[Watch the 1080p demo · 1 min 10 s](https://n00rzday1-ship-it.github.io/SPIDEY-OS/demo.mp4)** · [Get the Android app](https://github.com/n00rzday1-ship-it/SPIDEY-OS/releases/latest/download/SPIDEY-OS.apk)
+**[Read the project write-up](docs/WRITEUP.md)** · **[Flash your CYD over USB](https://n00rzday1-ship-it.github.io/SPIDEY-OS/)** · **[Watch the 1080p demo · 1 min 10 s](https://n00rzday1-ship-it.github.io/SPIDEY-OS/demo.mp4)** · [Get the Android app](https://github.com/n00rzday1-ship-it/SPIDEY-OS/releases/latest/download/SPIDEY-OS.apk)
 
 [![Play the SPIDEY OS demo showing the CYD ride computer and Android companion](docs/images/spidey-os.webp)](https://n00rzday1-ship-it.github.io/SPIDEY-OS/demo.mp4)
 
@@ -18,7 +18,13 @@
 
 The website checks for a new release each time you open it. **Bundled copy** means the live check failed. Check the build number before flashing. For an exact release without a network connection, save [SPIDEY-Flash.html](https://github.com/n00rzday1-ship-it/SPIDEY-OS/releases/latest/download/SPIDEY-Flash.html) from GitHub and open it locally in desktop Chrome or Edge. [Installer source and verification](flasher/README.md)
 
-## V2.4 device update
+## V2.4.1 ride update
+
+- The speedometer uses Android measurement timestamps to estimate speed when Wi-Fi delivery is uneven. A gap of five seconds or more starts a new baseline. The gap adds no distance or estimated speed.
+- The companion clears old speed and satellite readings when disconnected. A missing phone-only speed shows a dash until the phone supplies speed or the app can estimate it.
+- The USB flasher and video now use GitHub Pages. [Read how the system works and how to test it on a bike](docs/WRITEUP.md).
+
+## Device features
 
 - **Live GNSS sky view:** real phone satellite observations, constellation and receiver ID, azimuth/elevation, C/N0, carrier frequency, used-in-fix status, and downloadable JSON. Available on the CYD and companion. No internet required.
 - Removed the optional V2.3 lab feature; restored a focused cycling and diagnostics interface.
@@ -74,7 +80,7 @@ The Android app supports Android 8.0 or later. CI APKs are debug-signed with the
 ## Phone connection and GPS
 
 1. Join **SPIDEY_BikeOS** Wi-Fi (default password `spideybike01`; change in `include/config.h` before sharing the network). If Android warns it has no internet, choose **stay connected**.
-2. Open `http://192.168.4.1/` for the complete browser panel. The ESP32 must be on V2.4 (older firmware may show a LittleFS message).
+2. Open `http://192.168.4.1/` for the complete browser panel. Use matching firmware and app versions. Some early firmware versions may display a LittleFS message.
 3. To send GPS to the ESP32, install and open the **SPIDEY OS Android companion**, tap **Start GPS**, grant precise location permission, and wait outdoors for a fresh fix. Grant notification permission if prompted. A user-started location foreground service continues when the screen is off; Android vendor battery restrictions can still interrupt it. Merely turning location and Wi-Fi on does **not** forward coordinates to the ESP32, and most browsers prohibit GPS on regular HTTP pages.
 4. The device shows link status separately from GPS. A Wi-Fi connection with no heartbeat means open the companion. GPS accuracy up to 100 m is shown as a position; speed and trip calculation require 35 m or better. A position fix expires after 12 seconds and speed becomes unavailable after 5 seconds; source samples older than 8 seconds are rejected. Speed accuracy and filtering are best-effort, not calibrated bike sensor measurements. Phone internet is detected by Android's validated network status, not by an assumption that the local Wi-Fi has internet.
 5. Stop GPS when done. Use Stop GPS in the app or the persistent notification. The service continues while the file picker or external map is open; Android can still stop it after force-stop, permission revocation or vendor power restrictions.

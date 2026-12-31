@@ -20,6 +20,18 @@ inline bool plausibleStep(double metres,double seconds,double minStep) {
   return seconds>0&&seconds<=15&&metres>=minStep&&metres<=fmin(150.0,45.0*seconds);
 }
 
+// Keep the position anchor and the current sample on the same clock.
+// Phone timestamps are monotonic. Use wrap-safe device time for legacy senders.
+inline double anchorSeconds(bool continuous, uint64_t stamp, uint64_t anchorStamp,
+                            uint32_t sample, uint32_t anchorSample) {
+  if(!continuous) return 0;
+  if(stamp || anchorStamp) {
+    if(!anchorStamp || stamp <= anchorStamp) return 0;
+    return double(stamp-anchorStamp)/1000.0;
+  }
+  return double(uint32_t(sample-anchorSample))/1000.0;
+}
+
 // GPS-reported speed is preferable to differencing noisy coordinates.
 struct SpeedEstimate { float metresPerSecond; bool valid; bool reported; };
 inline SpeedEstimate estimateSpeed(float reported,float uncertainty,double deltaM,double seconds,double accuracy) {

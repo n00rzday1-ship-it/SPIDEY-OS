@@ -20,7 +20,6 @@ public final class RideService extends Service {
     private static final int NOTIFICATION=22;
     static volatile boolean running=false;
     static volatile String state="off";
-    static volatile int satellites=-1;
     static volatile long lastSuccess=0;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -52,7 +51,11 @@ public final class RideService extends Service {
         final long stamp;final int total,used;final List<Sat> rows;
         Sky(long stamp,int total,int used,List<Sat> rows){this.stamp=stamp;this.total=total;this.used=used;this.rows=rows;}
     }
-    private void clearSky(){sky=null;satellites=-1;}
+    private void clearSky(){sky=null;}
+    private int currentSatellites(){
+        Sky snapshot=sky;
+        return snapshot!=null && SystemClock.elapsedRealtime()-snapshot.stamp<10000 ? snapshot.used : -1;
+    }
     private final GnssStatus.Callback gnss=new GnssStatus.Callback(){
         @Override public void onStopped(){clearSky();}
         @Override public void onSatelliteStatusChanged(GnssStatus status){
@@ -74,7 +77,7 @@ public final class RideService extends Service {
             List<Sat> rows=new ArrayList<>(unique.values());
             rows.sort((a,b)->{int used=Boolean.compare(b.used,a.used);if(used!=0)return used;int cn=Float.compare(b.cn,a.cn);if(cn!=0)return cn;int c=Integer.compare(a.constellation,b.constellation);return c!=0?c:Integer.compare(a.id,b.id);});
             int used=0;for(Sat a:rows)if(a.used)used++;
-            int total=rows.size();satellites=used;
+            int total=rows.size();
             if(rows.size()>SKY_CAP)rows=new ArrayList<>(rows.subList(0,SKY_CAP));
             sky=new Sky(SystemClock.elapsedRealtime(),total,used,rows);
         }
@@ -130,8 +133,7 @@ public final class RideService extends Service {
             if(busy.compareAndSet(false,true))worker.execute(()->{
                 try{
                     if(!running)return;
-                    Sky activeSky=sky;
-                    JSONObject info=new JSONObject().put("gps_on",true).put("internet",link.internetAvailable()).put("provider_state",state).put("satellites",activeSky!=null&&SystemClock.elapsedRealtime()-activeSky.stamp<10000?activeSky.used:-1);
+                    JSONObject info=new JSONObject().put("gps_on",true).put("internet",link.internetAvailable()).put("provider_state",state).put("satellites",currentSatellites());
                     Location f=latest;
                     long fixAge=f==null?Long.MAX_VALUE:(SystemClock.elapsedRealtimeNanos()-f.getElapsedRealtimeNanos())/1_000_000;
                     boolean newFix=f!=null&&fixAge>=0&&fixAge<=8000&&f.getElapsedRealtimeNanos()!=sent;
@@ -151,6 +153,7 @@ public final class RideService extends Service {
                     sendSky();
                 }catch(Exception ignored){}finally{busy.set(false);}
             });
+            int satellites=currentSatellites();
             String message=SystemClock.elapsedRealtime()-lastSuccess>6000||lastSuccess==0?"Reconnecting to ESP32":state.equals("fix")?(satellites>=0?"GPS fix · "+satellites+" satellites used":"GPS fix · sky unavailable"):state.equals("location_off")?"Enable phone location":"Waiting for a fresh GPS fix";
             ((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).notify(NOTIFICATION,notification(message));
             ui.postDelayed(this,1000);

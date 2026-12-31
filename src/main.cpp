@@ -49,8 +49,9 @@ constexpr int TRACK_CAP=180;
 TrackPoint route[TRACK_CAP]; int routeStart=0,routeCount=0;
 double tripKm=0,maxKmh=0,prevLat=0,prevLon=0,trackLat=0,trackLon=0;
 uint32_t tripStart=0,prevFix=0,trackFix=0;
+uint64_t trackStamp=0;
 bool havePrev=false,haveTrack=false;
-uint32_t phoneAt=0;bool phoneSeen=false,phoneInternet=false,internetKnown=false,phoneGpsOn=false;
+uint32_t internetAt=0,satelliteAt=0,phoneAt=0;bool phoneSeen=false,phoneInternet=false,internetKnown=false,phoneGpsOn=false;
 SkySnapshot sky;String skySession="";unsigned skyPage=0;Satellite chosenSatellite={};
 String providerState="waiting",fixSession="";uint64_t fixStamp=0;int satellites=-1;uint32_t fixesReceived=0,fixesRejected=0,nativeAt=0;bool nativeSeen=false;
 uint32_t swStart=0,swElapsed=0,timerDuration=5*60000UL,lapMs=0;
@@ -115,7 +116,7 @@ void updatePhone(JsonDocument& d){
  markPhone();
  bool native=d["provider_state"].is<const char*>();
  if(native){nativeSeen=true;nativeAt=millis();providerState=trimText(d["provider_state"].as<String>(),24);
-   if(d["satellites"].is<int>())satellites=constrain(d["satellites"].as<int>(),-1,999);
+   if(d["satellites"].is<int>()){satellites=constrain(d["satellites"].as<int>(),-1,999);satelliteAt=millis();}
    else if(providerState=="off")satellites=-1;
  }
  if(native||!freshFix(nativeSeen,millis(),nativeAt,PHONE_STALE_MS)){
@@ -126,7 +127,7 @@ void updatePhone(JsonDocument& d){
    phoneGpsOn=on;
    if(!on||providerState=="location_off"||providerState=="off"||providerState=="unavailable"){sky.clear();satellites=-1;gps.speedValid=false;gps.valid=false;havePrev=haveTrack=false;}
  }
- if(d["internet"].is<bool>()){internetKnown=true;phoneInternet=d["internet"]|false;}
+ if(d["internet"].is<bool>()){internetKnown=true;internetAt=millis();phoneInternet=d["internet"]|false;}
 }
 bool acceptFix(JsonDocument& d){
  if(!d["lat"].is<double>()||!d["lon"].is<double>()||!d["accuracy"].is<double>())return false;
@@ -140,10 +141,10 @@ bool acceptFix(JsonDocument& d){
  bool timed=session.length()>0&&session.length()<=40&&stamp>0, same=timed&&fixSession==session&&fixStamp>0;
  if(timed&&!newFixStamp(fixStamp,stamp,same))return false;
  double dt=same?double(stamp-fixStamp)/1000.0:double(uint32_t(sample-prevFix))/1000.0;
- if(timed&&!same){havePrev=haveTrack=false;gps.speedValid=false;}
+ if(!same&&(timed||fixStamp)){havePrev=haveTrack=false;gps.speedValid=false;}
  if(timed){fixSession=session;fixStamp=stamp;}else{fixSession="";fixStamp=0;}
  double step=havePrev?distanceM(prevLat,prevLon,lat,lon):0;
- bool prevGood=havePrev&&dt>0&&dt<=GPS_SPEED_STALE_MS/1000.0;
+ bool prevGood=havePrev&&dt>0&&dt<GPS_SPEED_STALE_MS/1000.0;
  // Don't bridge a long outage or a large impossible jump with route distance.
  if(prevGood&&step>fmax(25.0,35.0*dt+acc)){havePrev=haveTrack=false;gps.speedValid=false;prevGood=false;}
  float reported=d["speed"]|-1.0f;
@@ -151,19 +152,22 @@ bool acceptFix(JsonDocument& d){
  if(acc>GPS_RIDE_ACCURACY_M){
    gps.lat=lat;gps.lon=lon;gps.alt=d["altitude"]|0.0;gps.accuracy=acc;gps.received=sample;gps.valid=true;gps.speedValid=false;gps.speed=0;gps.rawSpeed=0;gps.speedAccuracy=-1;gps.reportedSpeed=false;havePrev=haveTrack=false;dirty=true;return true;
  }
- double anchorDt=haveTrack?double(uint32_t(sample-trackFix))/1000.0:0;
+ double anchorDt=anchorSeconds(haveTrack&&prevGood,timed?stamp:0,trackStamp,sample,trackFix);
+ auto anchorHere=[&](){
+   trackLat=lat;trackLon=lon;trackFix=sample;trackStamp=timed?stamp:0;haveTrack=true;
+ };
  double anchorStep=haveTrack?distanceM(trackLat,trackLon,lat,lon):0;
  SpeedEstimate estimate=estimateSpeed(reported,uncertainty,anchorStep,anchorDt,acc);
- bool wasValid=gps.speedValid&&prevGood;
+ bool wasValid=gps.speedValid&&prevGood&&freshFix(gps.valid,now,gps.received,GPS_SPEED_STALE_MS);
  gps.speed=estimate.valid?smoothSpeed(gps.speed,estimate.metresPerSecond,dt,wasValid):0;
  gps.rawSpeed=estimate.metresPerSecond;gps.speedValid=estimate.valid;gps.reportedSpeed=estimate.reported;gps.speedAccuracy=isfinite(uncertainty)?uncertainty:-1;
- if(!haveTrack||!prevGood){trackLat=lat;trackLon=lon;trackFix=sample;haveTrack=true;appendPoint(lat,lon);}
- else if(estimate.valid&&estimate.reported&&estimate.metresPerSecond==0){trackLat=lat;trackLon=lon;trackFix=sample;}
+ if(!haveTrack||!prevGood){anchorHere();appendPoint(lat,lon);}
+ else if(estimate.valid&&estimate.reported&&estimate.metresPerSecond==0){anchorHere();}
  else if(plausibleStep(anchorStep,anchorDt,fmax(2.0,acc*0.35))&&(estimate.valid||anchorStep>=fmax(4.0,acc*0.7))){
-   tripKm+=anchorStep/1000;appendPoint(lat,lon);trackLat=lat;trackLon=lon;trackFix=sample;
- }else if(anchorDt>12){trackLat=lat;trackLon=lon;trackFix=sample;}
+   tripKm+=anchorStep/1000;appendPoint(lat,lon);anchorHere();
+ }else if(anchorDt>12){anchorHere();}
  gps.lat=lat;gps.lon=lon;gps.alt=d["altitude"]|0.0;gps.accuracy=acc;gps.received=sample;gps.valid=true;
- if(gps.speedValid)maxKmh=fmax(maxKmh,gps.speed*3.6);
+ if(gps.speedValid&&age<GPS_SPEED_STALE_MS)maxKmh=fmax(maxKmh,gps.speed*3.6);
  prevLat=lat;prevLon=lon;prevFix=sample;havePrev=true;
  if(sdReady){File f=SD.open("/tracks.csv",FILE_APPEND);if(f){f.printf("%lu,%.7f,%.7f,%.2f,%.1f\n",(unsigned long)sample,lat,lon,gps.speedValid?gps.speed*3.6f:-1.f,acc);f.close();}}
  dirty=true;return true;
@@ -274,7 +278,7 @@ template<class D> void header(D&d,const char* name){
  d.drawFastHLine(0,26,320,th().line);
 }
 template<class D> void footer(D&d,const char* right=""){d.fillRect(0,215,320,25,th().panel);d.drawFastHLine(0,215,320,th().line);
- label(d,screen==HOME?"SPIDEY / V2.4":"< HOME",9,223,1,th().text);label(d,trimText(right,29),128,223,1);}
+ label(d,screen==HOME?"SPIDEY / V2.4.1":"< HOME",9,223,1,th().text);label(d,trimText(right,29),128,223,1);}
 template<class D> void gauge(D&d,int cx,int cy,int radius,float value){
  float maxVal=miles?40:60;int active=constrain((int)(value/maxVal*40),0,40);
  for(int i=0;i<41;i++){
@@ -336,7 +340,9 @@ template<class D> void mapScreen(D&d){
  label(d,"LATITUDE",224,45,1);label(d,gps.valid?String(gps.lat,4):"--",220,58,1,th().text);
  label(d,"LONGITUDE",224,87,1);label(d,gps.valid?String(gps.lon,4):"--",220,100,1,th().text);
  label(d,"ACCURACY",224,129,1);label(d,gps.valid?String(gps.accuracy,1)+"m":"--",224,142,2,th().text);
- label(d,live()?"LIVE":gps.valid&&freshFix(gps.valid,millis(),gps.received,GPS_STALE_MS)?"LOW ACC":"STALE / NONE",224,182,1,live()?GOOD:WARN);
+ const char* routeStatus=!phoneOnline()?"LINK OFF":!phoneGpsOn?"GPS OFF":live()?"LIVE":
+   freshFix(gps.valid,millis(),gps.received,GPS_STALE_MS)&&gps.accuracy>GPS_RIDE_ACCURACY_M?"LOW ACC":"STALE / NONE";
+ label(d,routeStatus,224,182,1,live()?GOOD:WARN);
  footer(d,"NO OFFLINE BASEMAP");
 }
 template<class D> void scanScreen(D&d){
@@ -423,7 +429,7 @@ template<class D> void settings(D&d){
 }
 template<class D> void about(D&d){
  header(d,"ABOUT");emblem(d,160,72,29,th().accent);center(d,"SPIDEY OS",160,106,4);
- center(d,"V2.4 / CYD EDITION",160,139,2,th().accent);
+ center(d,"V2.4.1 / CYD EDITION",160,139,2,th().accent);
  center(d,"Created by Noorzzz / Hiddie",160,166,2);
  center(d,"ESP32  |  ILI9341  |  320 x 240",160,189,1,th().muted);footer(d,"");
 }
@@ -445,7 +451,7 @@ void bootAnimation(){
  tft.fillScreen(th().bg);
  for(int i=1;i<=24;i+=animations?1:24){tft.fillRect(75,5,170,108,th().bg);tft.drawCircle(160,58,42,th().line);tft.drawCircle(160,58,49,th().line);emblem(tft,160,58,16+i,th().accent);if(animations)delay(22);}
  emblem(tft,160,58,40,th().accent);
- center(tft,"SPIDEY OS",160,114,4);center(tft,"CYD EDITION / V2.4",160,143,1,th().muted);
+ center(tft,"SPIDEY OS",160,114,4);center(tft,"CYD EDITION / V2.4.1",160,143,1,th().muted);
  bootStage("Display online",10);
 }
 void go(Screen next){screen=next;dirty=true;}
@@ -482,8 +488,8 @@ void gpsPost(){
  updatePhone(d);phoneGpsOn=true;fixesReceived++;reply(200,"{\"ok\":true}");
 }
 void statusGet(){
- JsonDocument d;d["version"]="2.4";d["gps"]=live();d["gps_state"]=gpsState();d["gps_age_ms"]=gps.valid?millis()-gps.received:0;d["speed_valid"]=speedLive();d["raw_speed_kmh"]=speedLive()?gps.rawSpeed*3.6:0;d["speed_accuracy"]=gps.speedAccuracy;d["speed_source"]=speedLive()?(gps.reportedSpeed?"gnss":"position"):"unavailable";d["fixes_received"]=fixesReceived;d["fixes_rejected"]=fixesRejected;d["provider_state"]=providerState;d["satellites"]=skyFresh()?int(sky.used):phoneOnline()&&phoneGpsOn&&providerState=="fix"?satellites:-1;d["gnss_available"]=skyFresh();
- d["phone_online"]=phoneOnline();d["phone_connected"]=WiFi.softAPgetStationNum()>0;d["phone_gps_on"]=phoneGpsOn&&phoneOnline();d["internet_known"]=internetKnown&&phoneOnline();d["phone_internet"]=phoneInternet&&phoneOnline();d["survey_active"]=surveyActive;d["survey_count"]=surveyCount;d["survey_detail_count"]=surveyDetailCount;d["survey_detail_dropped"]=surveyDetailsDropped;d["manual_active"]=manualActive;d["embedded_ui"]=true;d["display_width"]=tft.width();d["display_height"]=tft.height();d["has_fix"]=gps.valid;d["speed_kmh"]=speedKmh();d["lat"]=gps.lat;d["lon"]=gps.lon;d["accuracy"]=gps.accuracy;
+ JsonDocument d;d["version"]="2.4.1";d["gps"]=live();d["gps_state"]=gpsState();d["gps_age_ms"]=gps.valid?millis()-gps.received:0;d["speed_valid"]=speedLive();d["raw_speed_kmh"]=speedLive()?gps.rawSpeed*3.6:0;d["speed_accuracy"]=gps.speedAccuracy;d["speed_source"]=speedLive()?(gps.reportedSpeed?"gnss":"position"):"unavailable";d["fixes_received"]=fixesReceived;d["fixes_rejected"]=fixesRejected;d["provider_state"]=providerState;d["satellites"]=skyFresh()?int(sky.used):live()&&providerState=="fix"&&freshFix(satellites>=0,millis(),satelliteAt,GNSS_STALE_MS)?satellites:-1;d["gnss_available"]=skyFresh();
+ d["phone_online"]=phoneOnline();d["phone_connected"]=WiFi.softAPgetStationNum()>0;d["phone_gps_on"]=phoneGpsOn&&phoneOnline();d["internet_known"]=phoneOnline()&&freshFix(internetKnown,millis(),internetAt,PHONE_STALE_MS);d["phone_internet"]=phoneInternet&&d["internet_known"].as<bool>();d["survey_active"]=surveyActive;d["survey_count"]=surveyCount;d["survey_detail_count"]=surveyDetailCount;d["survey_detail_dropped"]=surveyDetailsDropped;d["manual_active"]=manualActive;d["embedded_ui"]=true;d["display_width"]=tft.width();d["display_height"]=tft.height();d["has_fix"]=gps.valid;d["speed_kmh"]=speedKmh();d["lat"]=gps.lat;d["lon"]=gps.lon;d["accuracy"]=gps.accuracy;
  d["trip_km"]=tripKm;d["max_kmh"]=maxKmh;d["avg_kmh"]=avgKmh();d["trip_ms"]=millis()-tripStart;
  d["sd"]=sdReady;d["fs"]=fsReady;d["ap"]=apReady;d["ble"]=bleReady;d["clients"]=WiFi.softAPgetStationNum();d["heap"]=ESP.getFreeHeap();d["theme"]=themeIndex;d["miles"]=miles;d["motion"]=animations;
  d["timer_ms"]=timerValue();d["timer_running"]=swRunning;d["countdown"]=countdown;d["timer_duration"]=timerDuration;d["laps"]=laps;d["lap_ms"]=lapMs;
