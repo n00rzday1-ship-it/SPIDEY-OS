@@ -4,14 +4,14 @@
 
 **Created by Noorzzz / Hiddie.** A cycling computer for the ESP32-2432S028 CYD, ILI9341, 320 × 240 landscape.
 
-**[Flash your CYD over USB](https://spidey-os-flash.airtel-new-9255.chatgpt.site)** · **[Watch the 1080p demo · 1 min 10 s](https://spidey-os-flash.airtel-new-9255.chatgpt.site/SpideyOS_Demo_Final_1080p.mp4)** · [Get the Android app](https://github.com/n00rzday1-ship-it/SPIDEY-OS/releases/latest/download/SPIDEY-OS.apk)
+**[Flash your CYD over USB](https://n00rzday1-ship-it.github.io/SPIDEY-OS/)** · **[Watch the 1080p demo · 1 min 10 s](https://n00rzday1-ship-it.github.io/SPIDEY-OS/demo.mp4)** · [Get the Android app](https://github.com/n00rzday1-ship-it/SPIDEY-OS/releases/latest/download/SPIDEY-OS.apk)
 
-[![Play the SPIDEY OS demo showing the CYD ride computer and Android companion](docs/images/spidey-os.webp)](https://spidey-os-flash.airtel-new-9255.chatgpt.site/SpideyOS_Demo_Final_1080p.mp4)
+[![Play the SPIDEY OS demo showing the CYD ride computer and Android companion](docs/images/spidey-os.webp)](https://n00rzday1-ship-it.github.io/SPIDEY-OS/demo.mp4)
 
 ## Flash your CYD
 
 1. Check for an **ESP32-2432S028 with a 4 MB flash chip and ILI9341 display**. Back up the board and export any saved data. The installer can identify the chip and memory size. You need to confirm the LCD model.
-2. Connect the board with a USB data cable. Close any serial monitor, then open the **[SPIDEY OS web flasher](https://spidey-os-flash.airtel-new-9255.chatgpt.site)** in desktop Chrome or Edge.
+2. Connect the board with a USB data cable. Close any serial monitor, then open the **[SPIDEY OS web flasher](https://n00rzday1-ship-it.github.io/SPIDEY-OS/)** in desktop Chrome or Edge.
 3. Choose **Update firmware** for a compatible SPIDEY OS V2 board. Choose **Full install** for a fresh board or recovery. Full install replaces the bootloader, partition table, boot_app0 and firmware. Leave **Replace LittleFS data** unchecked unless you want to overwrite that storage.
 4. Open **Flash files** to see the addresses and checksums. Select **Connect device**, choose the CYD serial port and select **Review and flash**. Confirm the board and files, then select **Flash firmware**. Keep USB connected until verification finishes.
 5. Press RESET if the CYD does not restart. Follow [Phone connection and GPS](#phone-connection-and-gps) to start tracking.

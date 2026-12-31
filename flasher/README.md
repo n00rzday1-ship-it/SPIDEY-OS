@@ -1,12 +1,14 @@
 # SPIDEY OS USB flasher
 
-[Open the installer](https://spidey-os-flash.airtel-new-9255.chatgpt.site) · [Download the latest standalone installer](https://github.com/n00rzday1-ship-it/SPIDEY-OS/releases/latest/download/SPIDEY-Flash.html) · [Installation guide](../README.md#flash-your-cyd)
+[Open the installer](https://n00rzday1-ship-it.github.io/SPIDEY-OS/) · [Download the latest standalone installer](https://github.com/n00rzday1-ship-it/SPIDEY-OS/releases/latest/download/SPIDEY-Flash.html) · [Installation guide](../README.md#flash-your-cyd)
 
 The supported board is the classic 4 MB ESP32 CYD with an ILI9341 panel. Use desktop Chrome or Edge. Web Serial requires a secure context, such as HTTPS or localhost, and a user-selected port. The installer only starts writing after a separate confirmation. It never requests a full-chip erase. A full install can make previous data inaccessible. Replacing LittleFS overwrites the filesystem. Back up before installing.
 
 ## How updates work
 
 After both main builds pass, the release job assembles the firmware, APK, checksums and standalone installer. A separate job publishes the five verified images and a compact manifest together on the dedicated [flash-channel branch](https://github.com/n00rzday1-ship-it/SPIDEY-OS/tree/flash-channel). Only firmware data comes from the channel. The web page and pinned serial library ship together. Changes to the site code itself require a separate site deployment.
+
+GitHub Pages serves the installer from the root of the `gh-pages` branch. That branch holds the built page, `demo.mp4`, `.nojekyll` and the bundled fallback images. Keep the video and `.nojekyll` in place when replacing the hosted build.
 
 The hosted installer checks the channel on load or refresh. If it cannot read a compatible manifest, it identifies the bundled build. If the channel changes during a download, verification can fail. Refresh and compare the displayed build to GitHub Releases. The standalone file contains a fixed release, makes no automatic network requests and does not update itself.
 
