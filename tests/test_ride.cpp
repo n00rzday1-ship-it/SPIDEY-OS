@@ -18,6 +18,15 @@ int main() {
  SkySnapshot sky;sky.valid=true;sky.received=100;assert(sky.fresh(10099)&&!sky.fresh(10100));sky.clear();assert(!sky.fresh(100));
  assert(SURVEY_CAP==120&&SURVEY_DETAIL_CAP==240);
  assert(sizeof(RadioObservation)<=48);
+ // Latency must not inflate speed. Six seconds without fixes breaks continuity.
+ assert(anchorSeconds(true,4400,1400,6000,5000)==3);
+ assert(anchorSeconds(false,7400,1400,7000,1000)==0);
+ assert(anchorSeconds(true,1400,1400,6000,5000)==0);
+ assert(anchorSeconds(true,1200,1400,6000,5000)==0);
+ assert(anchorSeconds(true,1400,0,6000,5000)==0);
+ assert(anchorSeconds(true,0,0,20,0xfffffff0U)==0.036);
+ assert(!estimateSpeed(-1,NAN,50,anchorSeconds(false,7400,1400,7000,1000),3).valid);
+ assert(estimateSpeed(4,0.3f,50,0,3).reported);
  auto zero=estimateSpeed(0.2f,0.4f,0,1,5);assert(zero.valid&&zero.reported&&zero.metresPerSecond==0);
  auto slow=estimateSpeed(1.2f,0.2f,0,1,4);assert(slow.valid&&slow.metresPerSecond>1.1f);
  auto fast=estimateSpeed(8.5f,0.3f,2,1,4);assert(fast.valid&&fast.metresPerSecond==8.5f);

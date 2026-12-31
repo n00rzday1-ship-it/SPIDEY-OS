@@ -72,13 +72,15 @@ with sync_playwright() as p:
     ctx=browser.new_context(viewport={"width":1200,"height":900},accept_downloads=True)
     page=ctx.new_page();errors=[];page.on("pageerror",lambda exc:errors.append(str(exc)))
     state={"speed_kmh":18.5,"gps":True,"has_fix":True,"lat":12.97,"lon":77.59,"accuracy":4,"trip_km":1.25,"max_kmh":22,"avg_kmh":16,"trip_ms":280000,"sd":True,"ap":True,"ble":True,"timer_ms":0,"timer_running":False,"timer_duration":300000,"countdown":False,"laps":0,"gps_state":"live","phone_connected":True,"phone_online":True,"internet_known":True,"phone_internet":False,"clients":1,"survey_active":False,"survey_count":0,"manual_active":False,"speed_valid":True,"speed_source":"gnss","speed_accuracy":0.5,"gps_age_ms":500}
-    state["gnss_available"]=True
+    state.update(gnss_available=True,satellites=7)
     sky={"source":"phone_gnss","live":True,"age_ms":200,"total":2,"used":1,"rows":[[1,12,90,50,39.5,True,1575.42],[6,4,270,25,23.2,False,0]]}
     commands=[]
     def handler(r):
         url=r.request.url
         if url.endswith("/index.html"):r.fulfill(status=200,content_type="text/html",body=(root/"data/index.html").read_text())
-        elif url.endswith("/api/status"):r.fulfill(json=state)
+        elif url.endswith("/api/status"):
+            if state.get("simulate_disconnect"):r.fulfill(status=503,body="Offline")
+            else:r.fulfill(json=state)
         elif url.endswith("/api/gnss"):r.fulfill(json=sky)
         elif url.endswith("/api/route"):r.fulfill(json={"points":[[12.97,77.59],[12.971,77.591]]})
         elif "/api/scan" in url:
@@ -131,7 +133,18 @@ with sync_playwright() as p:
     assert saved.value.suggested_filename=="spidey-survey.json"
     exported=json.loads(Path(saved.value.path()).read_text());assert exported["samples"][0]["observations"]==3
     assert exported["observed_devices"][0]["security"]=="WPA2"
-    state.update(speed_valid=False)
+    state.update(gps_age_ms=5900)
+    page.wait_for_function("document.querySelector('[data-bind=speed]').textContent === '—'")
+    assert page.locator("[data-bind=speedAccuracy]").first.text_content()=="—"
+    state.update(gps_age_ms=300)
+    page.wait_for_function("document.querySelector('[data-bind=speed]').textContent === '18.5'")
+    assert page.locator("[data-bind=satellites]").first.text_content()=="7"
+    state["simulate_disconnect"]=True
+    page.wait_for_function("document.querySelector('[data-bind=connection]').textContent === 'Device offline'")
+    for field in ["speed","speedAccuracy","fixAge","satellites"]:
+        assert page.locator(f"[data-bind={field}]").first.text_content()=="—",field
+    state.update(simulate_disconnect=False,speed_valid=False)
+    page.wait_for_function("document.querySelector('[data-bind=connection]').textContent === 'Device online'")
     page.wait_for_function("document.querySelector('[data-bind=speed]').textContent === '—'")
     state.update(gps=False,gps_state="low_accuracy",accuracy=50)
     page.wait_for_function("document.querySelector('[data-bind=gpsStatus]').textContent === 'Low GPS accuracy'")
@@ -157,6 +170,20 @@ with sync_playwright() as p:
     page.locator("#view-overview [data-action=gps]").click()
     page.wait_for_function("document.querySelector('[data-bind=latitude]').textContent === '10.59200'",timeout=8000)
     assert page.locator("[data-bind=connection]").first.inner_text()=="Phone GPS only"
+    # Feed deterministic phone-only readings with no reported speed.
+    page.evaluate("""() => {
+        resetLocalRide()
+        const fix = {lat:10,lon:72,accuracy:3,speed:-1,timestamp:Date.now()-2200}
+        applyFix(fix)
+        render()
+    }""")
+    assert page.locator("[data-bind=speed]").first.text_content()=="—"
+    assert page.evaluate("""() => {
+        const t=prev.t
+        const duplicate=applyFix({lat:10.0002,lon:72,accuracy:3,speed:5,timestamp:t})
+        const accepted=applyFix({lat:10.0001,lon:72,accuracy:3,speed:-1,timestamp:t+2000})
+        return !duplicate && accepted && browserSpeedValid && speed>19 && speed<21
+    }""")
     page.locator("#view-overview [data-action=gps]").click()
     assert page.locator("#view-overview [data-action=gps]").inner_text().strip()=="Start GPS"
     assert not errors,errors
