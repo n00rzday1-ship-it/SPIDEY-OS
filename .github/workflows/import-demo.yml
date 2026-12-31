@@ -1,0 +1,21 @@
+name: Copy original SPIDEY OS demo to GitHub Pages
+on:
+  push:
+    branches: [gh-pages]
+    paths: ['.github/workflows/import-demo.yml']
+jobs:
+  copy-demo:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the public 1080p source and preserve the original bytes
+        run: |
+          set -euo pipefail
+          if test -f demo.mp4; then exit 0; fi
+          curl --fail --show-error --silent --location --max-time 90 --proto '=https' --proto-redir '=https' --output demo.mp4 'https://spidey-os-flash.airtel-new-9255.chatgpt.site/SpideyOS_Demo_Final_1080p.mp4'
+          echo '9482fdb0225d20e0475f1a2faf7019bf4691415629bfab2962ba3996355eddfe  demo.mp4' | sha256sum --check -
+          git add -- demo.mp4
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Preserve the original 1080p demo with the installer"
+          git push origin HEAD:refs/heads/gh-pages
